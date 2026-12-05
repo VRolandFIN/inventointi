@@ -216,14 +216,16 @@ function snap(x){
 }
 const norm=v=>String(v??'').toLowerCase().replace(/(\p{L})(\p{N})/gu,'$1 $2').replace(/(\p{N})(\p{L})/gu,'$1 $2').replace(/\s+/g,' ').trim();
 const rxe=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-/* jokaisen hakusanan pitää alkaa jonkin sanan alusta; ei kirjoitusvirheiden korjausta */
+/* jokaisen hakusanan pitää löytyä rivistä (missä kohtaa tahansa); ei kirjoitusvirheiden korjausta.
+   Järjestys: koko haku samassa kentässä > kokonainen sana > sanan alku > muu osuma */
 function matcher(q){
-  const t=q.trim().split(/\s+/).map(norm).filter(Boolean);if(!t.length)return null;
-  const rx=t.map(w=>({w,re:new RegExp('(^|[^\\p{L}\\p{N}])'+rxe(w),'u')}));
-  return fields=>{let sc=0;
-    for(const {w,re} of rx){let best=-1;
-      fields.forEach((f,fi)=>{const m=re.exec(f);if(!m)return;let p=1;const e=m.index+m[0].length;if(e===f.length||!/[\p{L}\p{N}]/u.test(f[e]))p+=2;if(m.index===0)p+=1;if(f===w)p+=5;p+=Math.max(0,2-fi)*0.5;if(p>best)best=p});
-      if(best<0)return -1;sc+=best}
+  const raw=norm(q),t=raw.split(' ').filter(Boolean);if(!t.length)return null;
+  const isW=c=>c!==undefined&&/[\p{L}\p{N}]/u.test(c);
+  return fields=>{let sc=0;const hitF=new Set();
+    for(const w of t){let best=-1,bf=-1;
+      fields.forEach((f,fi)=>{let i=f.indexOf(w);while(i>=0){let p=1;const st=!isW(f[i-1]),en=!isW(f[i+w.length]);if(st)p+=2;if(st&&en)p+=2;if(i===0)p+=1;if(f===w)p+=4;p+=Math.max(0,2-fi)*0.3;if(p>best){best=p;bf=fi}i=f.indexOf(w,i+1)}});
+      if(best<0)return -1;sc+=best;hitF.add(bf)}
+    if(t.length>1){if(hitF.size===1)sc+=2;if(fields.some(f=>f.includes(raw)))sc+=4}
     return sc}
 }
 function find(q){const m=matcher(q);if(!m)return[];const out=[];for(const x of S.idx){const s=m(x.f);if(s>=0)out.push([s,x])}out.sort((a,b)=>b[0]-a[0]||a[1].o-b[1].o);return out.map(o=>o[1])}
