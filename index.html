@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Haku ja inventointi</title>
+<meta name="theme-color" content="#1d4ed8">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Inventointi">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<style>
+/* VOICE: suora varastotyökalu, ei koristeita
+   IDEA: hyllykortti / laskentalomake
+   PICTURE: itse työkalu – kolme isoa nappia, sitten haku ja kortit
+   COLOUR+TYPE: aina valkoinen pohja, musta teksti, yksi sininen, oranssi varoitus; Inter
+   LAYOUT: yksi palsta max 760px, terävät kulmat, tasaiset 16px välit */
+:root,:root[data-theme=dark],:root[data-theme=light]{color-scheme:light;--bg:#fff;--ink:#14171c;--mut:#5d6470;--line:#d7dbe2;--soft:#f3f5f8;--acc:#1d4ed8;--accSoft:#e8efff;--warn:#b4440c;--warnBg:#fff1e6;--bad:#c0262d;--ok:#11734b}
+*{box-sizing:border-box;min-width:0;border-radius:0!important}
+html{background:#fff}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+h1{font-size:24px;line-height:1.2;font-weight:800;margin:0}h2{font-size:18px;font-weight:700;margin:0}h3{font-size:18px;font-weight:700;margin:0;line-height:1.3}
+button,input,select{font:inherit;color:inherit}
+button{min-height:48px;border:1px solid var(--line);background:#fff;padding:0 18px;cursor:pointer;font-weight:600}
+button:disabled{opacity:.4;cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible,label.btn:focus-within{outline:3px solid var(--acc);outline-offset:1px}
+.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+.danger{color:var(--bad)}
+input,select{min-height:50px;font-size:16px;border:1px solid #b9bfc9;padding:0 14px;background:#fff;width:100%}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.bar{position:sticky;top:0;z-index:10;background:#fff;border-bottom:1px solid var(--line)}
+.bar .in{max-width:760px;margin:0 auto;display:flex;align-items:center;gap:8px;min-height:56px;padding:0 16px}
+.bar h1{font-size:18px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar .back{border:0;padding:0 12px 0 0;color:var(--acc);background:none;white-space:nowrap}
+.wrap{max-width:760px;margin:0 auto;padding:20px 16px 48px}
+.sec{margin-top:28px}.sec>h2{margin-bottom:12px}
+.mut{color:var(--mut)}.small{font-size:14px}
+.home{display:grid;gap:12px}
+.big{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 16px;width:100%;min-height:88px;padding:0 20px;text-align:left;border:1px solid var(--line);background:#fff}
+.big b{font-size:22px;font-weight:800}
+.big span{grid-column:1;color:var(--mut);font-weight:500;font-size:15px}
+.big i{grid-row:1;grid-column:2;font-style:normal;font-size:28px;color:var(--acc)}
+.big.p{background:var(--acc);border-color:var(--acc);color:#fff}.big.p span,.big.p i{color:#dfe7ff}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:0 18px;font-weight:600;cursor:pointer;border:1px solid var(--line);background:#fff;position:relative}
+.btn.primary{border-color:var(--acc)}
+.btn input{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.row{display:grid;grid-template-columns:1fr;gap:8px}
+.row>*,.full{width:100%}
+.fi{border:1px solid var(--line);padding:14px 16px;display:grid;gap:12px}
+.list{display:grid;gap:8px}
+.item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:14px 16px;border:1px solid var(--line);background:#fff;text-align:left;width:100%;font-weight:400}
+.item b{font-size:17px;overflow-wrap:anywhere}
+.item small{color:var(--mut);grid-column:1;font-size:14px}
+.pill{font-size:13px;font-weight:700;padding:3px 8px;white-space:nowrap;background:var(--soft)}
+.pill.open{background:var(--accSoft);color:var(--acc)}.pill.done{background:#e5f5ec;color:var(--ok)}.pill.need{background:var(--warnBg);color:var(--warn)}
+.note{padding:14px 16px;background:var(--warnBg);color:var(--warn);font-weight:500}
+.info{padding:14px 16px;background:var(--soft);color:var(--mut);font-size:14px}
+.empty{padding:24px 16px;border:1px dashed #b9bfc9;text-align:center;color:var(--mut)}
+.empty b{display:block;color:var(--ink);margin-bottom:4px}
+</style>
+<header class="bar"><div class="in" id="bar"><h1>Haku ja inventointi</h1></div></header>
+<main class="wrap" id="app"><p class="mut">Ladataan…</p></main>
+
+<style>
+.sbar{position:sticky;top:57px;z-index:5;background:#fff;padding:0 0 12px}
+.sbar input{min-height:56px;font-size:18px;border:2px solid var(--ink)}
+.cnt{font-size:14px;color:var(--mut);margin:0 0 10px}
+.card{display:block;width:100%;text-align:left;font-weight:400;padding:14px 16px;border:1px solid var(--line);border-left:4px solid var(--line);background:#fff;margin-bottom:8px}
+button.card:active{background:var(--soft)}
+.card.hit{border-left-color:var(--warn)}
+.card .t{font-weight:700;font-size:17px;overflow-wrap:anywhere}
+.card dl,.dlg dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:6px 16px;margin:8px 0 0}
+.card dt,.dlg dt{font-size:12px;color:var(--mut)}.card dd,.dlg dd{margin:0;overflow-wrap:anywhere;font-weight:500}
+.tag{display:inline-block;margin-top:10px;font-size:13px;font-weight:700;color:var(--warn);background:var(--warnBg);padding:3px 8px}
+.qv{display:flex;justify-content:space-between;gap:12px;margin-top:10px;padding-top:8px;border-top:1px solid var(--line);font-weight:700;white-space:nowrap}
+.stats{display:grid;grid-template-columns:1fr 1fr 1.5fr;border:1px solid var(--line);margin-bottom:16px}
+.stats div{padding:12px 14px}.stats div+div{border-left:1px solid var(--line)}
+.stats b{display:block;font-size:clamp(18px,4.5vw,24px);font-weight:800;white-space:nowrap}
+.stats .v b{color:var(--acc)}.stats span{font-size:13px;color:var(--mut)}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);margin-bottom:12px}
+.seg button{border:0;background:#fff;color:var(--mut)}.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--ink);color:#fff}
+.actions{display:grid;grid-template-columns:1fr;gap:8px;margin-top:24px}
+.actions button{min-height:54px}
+.saved{font-size:13px;color:var(--ok);font-weight:600}
+.inv{border:1px solid var(--line);background:#fff}
+.ib{display:block;width:100%;text-align:left;border:0;background:none;padding:14px 16px;font-weight:400}
+.ib:active{background:var(--soft)}
+.ih{display:flex;justify-content:space-between;align-items:center;gap:12px}.ih b{font-size:17px;overflow-wrap:anywhere}
+.is{display:grid;grid-template-columns:1fr 1fr 1.6fr;margin:10px 0 0;border-top:1px solid var(--line)}
+.is div{padding:8px 0}.is div+div{padding-left:12px;border-left:1px solid var(--line)}
+.is b{display:block;font-size:18px;font-weight:800;white-space:nowrap}.is span{font-size:13px;color:var(--mut)}
+.inv small{color:var(--mut);font-size:14px}
+.send{width:100%;border:0;border-top:1px solid var(--acc);min-height:52px}
+.newinv{display:grid;grid-template-columns:1fr;gap:8px}
+@media(max-width:560px){.stats{grid-template-columns:1fr 1fr}.stats .v{grid-column:1/-1;border-left:0!important;border-top:1px solid var(--line)}.newinv{grid-template-columns:1fr}}
+</style>
+
+<style>
+.hrow{display:grid;grid-template-columns:52px 90px 52px;gap:0}
+.hrow input{text-align:center;font-weight:700;font-size:18px;padding:0;border-left:0;border-right:0}
+.prev{overflow:auto;border:1px solid var(--line);margin-top:12px;max-height:320px}
+.prev table{border-collapse:collapse;font-size:13px;white-space:nowrap}
+.prev th,.prev td{padding:6px 10px;border-bottom:1px solid var(--line);max-width:200px;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.prev thead th{position:sticky;top:0;background:var(--soft);color:var(--mut)}
+.prev tbody tr{cursor:pointer}
+.prev td:first-child{color:var(--mut);background:var(--soft);font-weight:600;position:sticky;left:0}
+.prev tr.hdr td{background:var(--accSoft);font-weight:700;color:var(--ink)}
+.prev tr.dim td:not(:first-child){color:#9aa1ad}
+.cols{display:grid;gap:8px}
+.col{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 12px;border:1px solid var(--line)}
+.col .l{font-weight:800;color:var(--mut)}
+.col small{display:block;color:var(--mut);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tg{display:flex}
+.tg button{min-width:68px;padding:0 10px;font-size:14px;color:var(--mut);min-height:44px}
+.tg button+button{border-left:0}
+.tg button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+.tg button.pr[aria-pressed=true]{background:var(--ok);border-color:var(--ok)}
+.savebar{position:sticky;bottom:0;background:#fff;padding:12px 0;margin-top:16px;border-top:1px solid var(--line)}
+.savebar button{width:100%;min-height:54px;font-size:17px}
+.err{color:var(--bad);font-weight:600;margin:0 0 8px;font-size:14px}
+.err:empty{display:none}
+@media(max-width:560px){.col{grid-template-columns:24px minmax(0,1fr)}.tg{grid-column:1/-1}.tg button{flex:1}}
+</style>
+
+<style>
+.ov{position:fixed;inset:0;background:rgb(20 23 28 / .4);display:none;align-items:center;justify-content:center;z-index:50;padding:16px}
+.ov.on{display:flex}
+.dlg{background:#fff;width:min(560px,100%);max-height:92vh;overflow:auto;padding:20px;box-shadow:0 12px 40px rgb(0 0 0 / .25)}
+.dlg .hd{display:flex;justify-content:space-between;gap:12px;align-items:start}
+.dlg .x{border:0;font-size:26px;padding:0 6px;color:var(--mut);background:none;min-height:40px}
+.warnbox{background:var(--warnBg);color:var(--warn);padding:12px 14px;margin:14px 0 0}
+.warnbox b{font-size:19px}
+.hist{list-style:none;padding:0;margin:8px 0 0;font-size:14px;color:var(--ink)}
+.hist li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-top:1px solid #f3d2bc}
+.hist button{min-height:36px;padding:0 10px;font-size:13px;color:var(--bad)}
+.qlab{display:block;font-weight:700;margin-top:16px}
+.qrow{display:grid;grid-template-columns:1fr;gap:8px;margin-top:6px}
+.qrow input{min-height:60px;font-size:24px;font-weight:700;border:2px solid var(--ink)}
+.qrow button{min-height:56px;font-size:17px}
+.calc{color:var(--mut);margin:8px 0 0;min-height:24px;font-size:15px}
+.dlg .actions{margin-top:20px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:12px 18px;font-weight:600;z-index:60;max-width:92vw;display:none}
+#toast.bad{background:var(--bad)}
+@media(max-width:560px){.ov{align-items:flex-end;padding:0}.dlg{max-height:94vh;padding:18px 16px}}
+</style>
+<div class="ov" id="ov"><div class="dlg" id="dlg" role="dialog" aria-modal="true"></div></div>
+<div id="toast" role="status"></div>
+
+<script src="lib/xlsx.full.min.js"></script>
+<script src="lib/jspdf.umd.min.js"></script>
+<script src="lib/jspdf.plugin.autotable.min.js"></script>
+<script>
+{
+const app=document.getElementById('app'),bar=document.getElementById('bar'),ov=document.getElementById('ov'),dlg=document.getElementById('dlg'),toastEl=document.getElementById('toast');
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const colL=i=>{let s='';i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26)}return s};
+const num=v=>{if(typeof v==='number')return v;if(v==null||v==='')return NaN;let s=String(v).replace(/[\s  €]/g,'').replace('−','-');if(s.includes(',')&&s.includes('.'))s=s.replace(/\./g,'').replace(',','.');else s=s.replace(',','.');return parseFloat(s)};
+const eur=n=>Number.isFinite(n)?n.toLocaleString('fi-FI',{style:'currency',currency:'EUR'}):'–';
+const qf=n=>Number.isFinite(n)?n.toLocaleString('fi-FI',{maximumFractionDigits:3}):'–';
+const cell=v=>typeof v==='number'?v.toLocaleString('fi-FI',{maximumFractionDigits:4}):String(v??'');
+const dt=t=>t?new Date(t).toLocaleString('fi-FI',{day:'numeric',month:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+const tm=t=>new Date(t).toLocaleTimeString('fi-FI',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const today=()=>new Date().toLocaleDateString('fi-FI');
+let tT;
+function toast(msg,bad){toastEl.textContent=msg;toastEl.className=bad?'bad':'';toastEl.style.display='block';clearTimeout(tT);tT=setTimeout(()=>toastEl.style.display='none',bad?5000:2600)}
+
+/* ---------- tallennus: IndexedDB tässä laitteessa ---------- */
+let idb=null;const mem={files:new Map(),data:new Map(),invs:new Map(),meta:new Map()};
+function openDB(){return new Promise(res=>{try{const r=indexedDB.open('excel-inventointi',2);r.onupgradeneeded=()=>{const d=r.result;['files','data','invs','meta'].forEach(n=>{if(!d.objectStoreNames.contains(n))d.createObjectStore(n,{keyPath:'id'})})};r.onsuccess=()=>{idb=r.result;res()};r.onerror=()=>res();r.onblocked=()=>res()}catch(e){res()}})}
+const op=(st,mode,fn)=>new Promise((res,rej)=>{try{const t=idb.transaction(st,mode);const r=fn(t.objectStore(st));t.oncomplete=()=>res(r&&r.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)}catch(e){rej(e)}});
+const put=(st,o)=>idb?op(st,'readwrite',s=>s.put(o)):(mem[st].set(o.id,JSON.parse(JSON.stringify(o))),Promise.resolve());
+const get=(st,id)=>idb?op(st,'readonly',s=>s.get(id)):Promise.resolve(mem[st].get(id));
+const all=st=>idb?op(st,'readonly',s=>s.getAll()):Promise.resolve([...mem[st].values()]);
+const del=(st,id)=>idb?op(st,'readwrite',s=>s.delete(id)):(mem[st].delete(id),Promise.resolve());
+async function getActive(){const m=await get('meta','active');return m?m.fileId:null}
+const setActive=id=>put('meta',{id:'active',fileId:id});
+
+async function saveOut(name,data,share){
+  const b=data instanceof Blob?data:new Blob([data],{type:'application/json'});
+  if(share){try{const f=new File([b],name,{type:b.type||'application/pdf'});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});return}}catch(e){if(e&&e.name==='AbortError')return}}
+  try{const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),8000)}catch(e){toast('Tiedoston tallennus ei onnistunut tässä näkymässä',true)}
+}
+
+/* ---------- tila ---------- */
+const S={view:'home',file:null,data:null,hdr:[],rows:[],byNo:new Map(),inv:null,invTab:'find',q:'',draft:null};
+
+async function loadFile(id){
+  if(S.file&&S.file.id===id&&S.data)return true;
+  const f=await get('files',id),d=await get('data',id);if(!f||!d||!f.cfg)return false;
+  S.file=f;S.data=d;prep();return true;
+}
+function prep(){
+  const c=S.file.cfg,rows=S.data.sheets[c.sheet]||[],h=c.headerRow-1;
+  let w=0;for(const r of rows)w=Math.max(w,r.length);
+  S.hdr=Array.from({length:w},(_,i)=>String((rows[h]||[])[i]??'').trim()||('Sarake '+colL(i)));
+  S.rows=[];
+  for(let i=h+1;i<rows.length;i++){const r=rows[i];if(!r||r.every(v=>v===''||v==null))continue;S.rows.push({no:i+1,r,hay:c.search.map(k=>cell(r[k])).join(' ').toLowerCase()})}
+  S.byNo=new Map(S.rows.map(x=>[x.no,x]));
+}
+function find(q){const t=q.toLowerCase().split(/\s+/).filter(Boolean);if(!t.length)return[];return S.rows.filter(x=>t.every(w=>x.hay.includes(w)))}
+const tot=it=>it.adds.reduce((a,b)=>a+b.q,0);
+const priceOf=row=>S.file.cfg.price==null?NaN:num(row[S.file.cfg.price]);
+const itemPrice=it=>it.custom?it.price:priceOf(it.row);
+const itemName=it=>it.name+' (oma tuote)';
+function stats(inv){let rows=0,qty=0,val=0;for(const k in inv.items){const it=inv.items[k];if(!it.adds.length)continue;rows++;const q=tot(it);qty+=q;const p=itemPrice(it);if(Number.isFinite(p))val+=q*p}return{rows,qty,val}}
+function statsRaw(inv,cfg){let rows=0,val=0,qty=0;for(const k in inv.items){const it=inv.items[k];if(!it.adds.length)continue;rows++;qty+=tot(it);const p=it.custom?it.price:cfg&&cfg.price!=null?num(it.row[cfg.price]):NaN;if(Number.isFinite(p))val+=tot(it)*p}return{rows,val,qty}}
+
+/* ---------- näkymät ---------- */
+function setBar(title,back){bar.innerHTML=(back?`<button class="back" data-act="go" data-v="${back}">‹ Takaisin</button>`:'')+`<h1>${esc(title)}</h1>`}
+async function render(){
+  const v=S.view;
+  if(v==='home'){setBar('Haku ja inventointi');app.innerHTML=await vHome()}
+  else if(v==='search'){setBar('Haku','home');app.innerHTML=await vSearch()}
+  else if(v==='invlist'){setBar('Inventointi','home');app.innerHTML=await vInvList()}
+  else if(v==='inv'){setBar(S.inv.name,'invlist');app.innerHTML=vInv()}
+  else if(v==='set'){setBar('Asetukset','home');app.innerHTML=await vSet()}
+  else if(v==='cfg'){setBar('Excelin asetukset','set');app.innerHTML=vCfg()}
+  if(document.getElementById('res'))results();
+  const pst=document.getElementById('pst');if(pst){try{const p=navigator.storage&&await navigator.storage.persisted();pst.textContent=p?'✓ Pysyvä tallennus päällä':'Lisää sovellus aloitusnäytölle, niin tallennus on pysyvä.'}catch(e){}}
+  window.scrollTo(0,0);
+}
+
+async function vHome(){
+    return `<div class="home">
+  <button class="big p" data-act="go" data-v="search"><b>Haku</b><i>›</i></button>
+  <button class="big" data-act="go" data-v="invlist"><b>Inventointi</b><i>›</i></button>
+  <button class="big" data-act="go" data-v="set"><b>Asetukset</b><i>›</i></button>
+  </div>
+  ${idb?'':'<p class="note" style="margin-top:16px">Tallennus ei toimi. Avaa selaimessa.</p>'}`;
+}
+function needExcel(){return `<div class="empty"><b>Ei Exceliä</b><button class="primary full" style="margin-top:12px" data-act="go" data-v="set">Asetuksiin</button></div>`}
+
+async function vSearch(){
+  const aid=await getActive();if(!aid||!await loadFile(aid))return needExcel();
+  return `<div class="sbar"><input id="q" type="search" placeholder="Hae" value="${esc(S.q)}" autocomplete="off" enterkeyhint="search"></div><div id="res"></div>`;
+}
+
+async function vInvList(){
+  const aid=await getActive(),files=await all('files'),fm=new Map(files.map(f=>[f.id,f]));
+  const invs=(await all('invs')).sort((a,b)=>(a.status===b.status?0:a.status==='open'?-1:1)||b.updated-a.updated);
+  const can=aid&&fm.get(aid)&&fm.get(aid).cfg;
+  return `${can?`<form class="newinv" id="nf"><input id="nn" value="Inventointi ${esc(today())}" aria-label="Inventoinnin nimi"><button class="primary">+ Uusi inventointi</button></form>`:needExcel()}
+  <div class="sec"><h2>Inventoinnit</h2><div class="list">${invs.map(i=>{const f=fm.get(i.fileId),s=statsRaw(i,f&&f.cfg);const cl=i.status==='closed';return `<div class="inv"><button class="ib" data-act="openinv" data-id="${esc(i.id)}"><div class="ih"><b>${esc(i.name)}</b><span class="pill ${cl?'done':'open'}">${cl?'Päätetty':'Avoin'}</span></div>
+  <div class="is"><div><b>${s.rows}</b><span>riviä</span></div><div><b>${esc(qf(s.qty))}</b><span>kpl</span></div><div><b>${esc(eur(s.val))}</b><span>arvo</span></div></div>
+</button>
+  ${cl?`<button class="primary send" data-act="send" data-id="${esc(i.id)}">Lähetä PDF</button>`:''}</div>`}).join('')||'<div class="empty">Ei inventointeja</div>'}</div></div>`;
+}
+
+function vInv(){
+  const i=S.inv,s=stats(i),cl=i.status==='closed';
+  return `${cl?'<p class="note" style="margin:0 0 12px">Päätetty</p>':''}<span id="sv" hidden></span>
+  <div class="sbar"><input id="q" type="search" placeholder="${S.invTab==='find'?'Hae':'Hae inventoiduista'}" value="${esc(S.q)}" autocomplete="off" enterkeyhint="search"></div><div id="res"></div>
+  <div class="actions">${cl?'':'<button data-act="own">+ Oma tuote</button>'}${S.invTab==='find'?`<button data-act="invtab" data-v="done">Inventoidut (${s.rows})</button>`:'<button data-act="invtab" data-v="find">Takaisin hakuun</button>'}${cl?'<button class="primary" data-act="reopen">Avaa uudelleen</button>':'<button class="primary" data-act="closeinv">Päätä inventointi</button>'}<button class="danger" data-act="delinv">Poista</button></div>`;
+}
+
+async function vSet(){
+  const aid=await getActive(),files=(await all('files')).sort((a,b)=>b.added-a.added);
+  return `<div class="row"><label class="btn primary full">+ Lataa Excel<input type="file" id="fin" accept=".xlsx,.xls,.xlsm,.ods,.csv"></label></div>
+  <div class="sec"><h2>Excelit</h2><div class="list">${files.map(f=>`<div class="fi"><div class="ih"><b>${esc(f.name)}</b>${f.id===aid?'<span class="pill open">Käytössä</span>':f.cfg?'':'<span class="pill need">Määrittämättä</span>'}</div><div class="row">${f.id!==aid&&f.cfg?`<button data-act="use" data-id="${esc(f.id)}">Ota käyttöön</button>`:''}<button data-act="conf" data-id="${esc(f.id)}">Määritä</button><button class="danger" data-act="delfile" data-id="${esc(f.id)}">Poista</button></div></div>`).join('')||'<div class="empty">Ei Exceleitä</div>'}</div></div>
+  <div class="sec"><h2>Tallennus</h2><p class="mut small" style="margin:0" id="pst"></p></div>
+  <div class="sec"><h2>Varmuuskopio</h2><div class="row"><button data-act="backup">Lataa varmuuskopio</button><label class="btn">Palauta varmuuskopio<input type="file" id="rin" accept=".json"></label></div></div>`;
+}
+
+function vCfg(){
+  const d=S.draft,rows=S.data.sheets[d.sheet]||[];let w=0;for(const r of rows.slice(0,300))w=Math.max(w,r.length);
+  const h=d.headerRow-1,hdr=Array.from({length:w},(_,i)=>String((rows[h]||[])[i]??'').trim()||('Sarake '+colL(i)));
+  const first=rows.slice(h+1).find(r=>r&&r.some(v=>v!==''))||[];
+  const pn=Math.min(rows.length,Math.max(10,d.headerRow+4));
+  const prev=`<div class="prev"><table><thead><tr><th>#</th>${hdr.map((_,i)=>`<th>${colL(i)}</th>`).join('')}</tr></thead><tbody>${rows.slice(0,pn).map((r,ri)=>`<tr data-act="sethr" data-v="${ri+1}" class="${ri===h?'hdr':ri<h?'dim':''}"><td>${ri+1}</td>${hdr.map((_,i)=>`<td>${esc(cell(r[i]).slice(0,40))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  const cols=hdr.map((n,i)=>`<div class="col"><span class="l">${colL(i)}</span><div><b>${esc(n)}</b><small>${first[i]!==''&&first[i]!=null?'esim. '+esc(cell(first[i])):'&nbsp;'}</small></div><div class="tg"><button aria-pressed="${d.search.includes(i)}" data-act="tog" data-k="search" data-i="${i}">Hae</button><button aria-pressed="${d.show.includes(i)}" data-act="tog" data-k="show" data-i="${i}">Näytä</button><button class="pr" aria-pressed="${d.price===i}" data-act="tog" data-k="price" data-i="${i}">Hinta</button></div></div>`).join('');
+  return `<p class="mut" style="margin:0">${esc(S.cfgFile.name)}</p>
+  ${S.cfgFile.sheetNames.length>1?`<div class="sec"><h2>Välilehti</h2><select id="sheet">${S.cfgFile.sheetNames.map(n=>`<option ${n===d.sheet?'selected':''}>${esc(n)}</option>`).join('')}</select></div>`:''}
+  <div class="sec"><h2>1. Otsikkorivi</h2>
+  <div class="hrow"><button data-act="hr" data-v="-1" aria-label="Edellinen rivi">−</button><input id="hr" type="number" inputmode="numeric" min="1" value="${d.headerRow}" aria-label="Otsikkorivi"><button data-act="hr" data-v="1" aria-label="Seuraava rivi">+</button></div>${prev}</div>
+  <div class="sec"><h2>2. Sarakkeet</h2><div class="cols">${cols}</div></div>
+  <div class="savebar"><p class="err" id="cerr"></p><button class="primary" data-act="savecfg">Tallenna</button></div>`;
+}
+
+function card(no,row,mode){
+  const c=S.file.cfg,it=S.inv&&S.view==='inv'&&S.inv.items[no],t=it&&it.adds.length?tot(it):null,cu=it&&it.custom,p=cu?it.price:priceOf(row);
+  const title=cu?esc(itemName(it)):c.search.map(k=>row[k]).filter(v=>v!==''&&v!=null).map(v=>esc(cell(v))).join(' · ')||'Rivi '+no;
+  const det=cu?`<div><dt>Nettohinta</dt><dd>${esc(eur(p))}</dd></div>`:c.show.filter(k=>!c.search.includes(k)&&k!==c.price).map(k=>`<div><dt>${esc(S.hdr[k])}</dt><dd>${esc(cell(row[k]))||'–'}</dd></div>`).join('')+(c.price!=null?`<div><dt>${esc(S.hdr[c.price])}</dt><dd>${esc(eur(p))}</dd></div>`:'');
+  let extra='';
+  if(mode==='done')extra=`<div class="qv"><span>${esc(qf(t))} kpl</span><span>${esc(eur(t*p))}</span></div>`;
+  else if(t!=null)extra=`<span class="tag">⚠ Inventoitu jo ${esc(qf(t))} kpl</span>`;
+  const tag=mode==='plain'?'div':'button';
+  return `<${tag} class="card${t!=null&&mode!=='done'?' hit':''}" ${tag==='button'?`data-act="count" data-no="${no}"`:''}><div class="t">${title}</div>${det?`<dl>${det}</dl>`:''}${extra}</${tag}>`;
+}
+
+function results(){
+  const box=document.getElementById('res');if(!box)return;
+  if(S.view==='inv'&&S.invTab==='done'){
+    const t=S.q.toLowerCase().split(/\s+/).filter(Boolean),c=S.file.cfg;
+    let it=Object.entries(S.inv.items).filter(([,v])=>v.adds.length).sort((a,b)=>b[1].adds.at(-1).t-a[1].adds.at(-1).t);
+    if(t.length)it=it.filter(([,v])=>{const h=(v.custom?v.name:c.search.concat(c.show).map(k=>cell(v.row[k])).join(' ')).toLowerCase();return t.every(w=>h.includes(w))});
+    box.innerHTML=it.length?it.map(([no,v])=>card(no,v.row,'done')).join(''):'<div class="empty">Ei vielä rivejä</div>';return;
+  }
+  if(!S.q.trim()){box.innerHTML='';return}
+  const r=find(S.q),max=60;
+  box.innerHTML=(r.length?'':'<p class="cnt">Ei osumia</p>')+r.slice(0,max).map(x=>card(x.no,x.r,S.view==='inv'?'inv':'plain')).join('');
+}
+
+/* ---------- laskentaikkuna ---------- */
+let delArm=-1;
+function openCount(no){
+  const i=S.inv,it=i.items[no],cu=it&&it.custom,x=cu?null:S.byNo.get(+no),row=x?x.r:it.row,c=S.file.cfg,cl=i.status==='closed';
+  const has=it&&it.adds.length,t=has?tot(it):0,p=cu?it.price:priceOf(row);
+  const title=cu?esc(itemName(it)):c.search.map(k=>row[k]).filter(v=>v!==''&&v!=null).map(v=>esc(cell(v))).join(' · ')||'Rivi '+no;
+  const det=cu?`<div><dt>Nettohinta</dt><dd>${esc(eur(p))}</dd></div>`:[...new Set(c.show.concat(c.price!=null?[c.price]:[]))].filter(k=>!c.search.includes(k)).map(k=>`<div><dt>${esc(S.hdr[k])}</dt><dd>${esc(k===c.price?eur(p):cell(row[k]))||'–'}</dd></div>`).join('');
+  dlg.innerHTML=`<div class="hd"><h3>${title}</h3><button class="x" data-act="mclose" aria-label="Sulje">×</button></div>
+  ${det?`<dl>${det}</dl>`:''}
+  ${has?`<div class="warnbox">⚠ Jo inventoitu: <b>${esc(qf(t))} kpl</b><ul class="hist">${it.adds.map((a,k)=>`<li><span>${a.q>0?'+':''}${esc(qf(a.q))} kpl · ${esc(dt(a.t))}</span>${cl?'':`<button data-act="deladd" data-no="${no}" data-k="${k}">${delArm===k?'Vahvista poisto':'Poista'}</button>`}</li>`).join('')}</ul></div>`:''}
+  ${cl?'':`<form id="cf" data-no="${no}"><label class="qlab" for="qty">${has?'Lisää määrä':'Määrä'}</label><div class="qrow"><input id="qty" inputmode="decimal" autocomplete="off" placeholder="0" enterkeyhint="done"><button class="primary">${has?'Lisää':'Tallenna'}</button></div><p class="calc" id="calc"></p></form>`}`;
+  ov.classList.add('on');
+  const q=document.getElementById('qty');if(q)setTimeout(()=>q.focus(),60);
+}
+function openOwn(){
+  dlg.innerHTML=`<div class="hd"><h3>Lisää oma tuote</h3><button class="x" data-act="mclose" aria-label="Sulje">×</button></div>
+  <form id="of"><label class="qlab" for="on">Nimike</label><input id="on" autocomplete="off" style="margin-top:6px">
+  <label class="qlab" for="op">Hinta €</label><input id="op" inputmode="decimal" autocomplete="off" placeholder="0,00" style="margin-top:6px">
+  <label class="qlab" for="oq">Määrä</label><input id="oq" inputmode="decimal" autocomplete="off" placeholder="0" style="margin-top:6px">
+  <p class="calc" id="ocalc"></p><p class="err" id="oerr"></p><button class="primary" style="width:100%;min-height:56px;font-size:17px">Lisää inventointiin</button></form>`;
+  ov.classList.add('on');setTimeout(()=>document.getElementById('on').focus(),60);
+}
+function closeDlg(){ov.classList.remove('on');dlg.innerHTML='';delArm=-1}
+
+async function saveInv(){
+  S.inv.updated=Date.now();
+  try{await put('invs',S.inv);const sv=document.getElementById('sv');if(sv)sv.textContent='✓ Tallennettu '+tm(S.inv.updated);return true}
+  catch(e){toast('TALLENNUS EPÄONNISTUI – ota varmuuskopio',true);return false}
+}
+function ask(text,ok,danger){return new Promise(res=>{dlg.innerHTML=`<h3>${esc(text)}</h3><div class="actions"><button data-a="n">Peruuta</button><button class="${danger?'danger':'primary'}" data-a="y">${esc(ok)}</button></div>`;ov.classList.add('on');dlg.onclick=e=>{const b=e.target.closest('[data-a]');if(!b)return;dlg.onclick=null;closeDlg();res(b.dataset.a==='y')}})}
+
+function askType(text){return new Promise(res=>{
+  dlg.innerHTML=`<h3>${esc(text)}</h3><p style="margin:10px 0 6px">Kirjoita <b>POISTA</b></p><input id="cdel" autocomplete="off" autocapitalize="characters" placeholder="POISTA"><div class="actions"><button data-a="n">Peruuta</button><button class="danger" data-a="y" id="cdelb" disabled>Poista inventointi</button></div>`;
+  ov.classList.add('on');const inp=document.getElementById('cdel'),btn=document.getElementById('cdelb');setTimeout(()=>inp.focus(),60);
+  inp.oninput=()=>{btn.disabled=inp.value.trim().toUpperCase()!=='POISTA'};
+  dlg.onclick=e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;dlg.onclick=null;closeDlg();res(b.dataset.a==='y')}})}
+/* ---------- Excel ---------- */
+async function addFile(f){
+  if(!window.XLSX){toast('Excel-lukija ei latautunut. Tarkista verkkoyhteys.',true);return}
+  try{toast('Luetaan '+f.name+'…');
+    const wb=XLSX.read(await f.arrayBuffer(),{type:'array',cellDates:true}),sheets={};
+    for(const n of wb.SheetNames){const ws=wb.Sheets[n];if(ws['!ref']){const r=XLSX.utils.decode_range(ws['!ref']);r.s.r=0;r.s.c=0;ws['!ref']=XLSX.utils.encode_range(r)}
+      sheets[n]=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:''}).map(row=>row.map(v=>v instanceof Date?v.toLocaleDateString('fi-FI'):v))}
+    const id=uid();await put('data',{id,sheets});await put('files',{id,name:f.name,added:Date.now(),sheetNames:wb.SheetNames,cfg:null});
+    await openCfg(id);
+  }catch(e){toast('Tiedostoa ei voitu lukea: '+f.name,true)}
+}
+async function openCfg(id){
+  const f=await get('files',id),d=await get('data',id);if(!f||!d)return;
+  S.cfgFile=f;S.data=d;S.file=null;
+  S.draft=f.cfg?JSON.parse(JSON.stringify(f.cfg)):{sheet:f.sheetNames[0],headerRow:1,search:[],show:[],price:null};
+  if(!f.cfg)guessAll();S.view='cfg';render();
+}
+function guessAll(){
+  const d=S.draft,rows=S.data.sheets[d.sheet]||[];
+  const i=rows.slice(0,30).findIndex(r=>r&&r.filter(v=>typeof v==='string'&&v.trim()).length>=3);
+  d.headerRow=i>=0?i+1:1;const h=rows[d.headerRow-1]||[],m=re=>h.map((v,k)=>re.test(String(v))?k:-1).filter(k=>k>=0);
+  d.search=m(/lvi|koodi|tuotenumero|nimike|nimi/i);d.show=m(/koko|tarkenne|yksikkö|valmistaja/i).filter(k=>!d.search.includes(k));d.price=null;guessPrice();
+}
+function guessPrice(){const d=S.draft,r=(S.data.sheets[d.sheet]||[])[d.headerRow-1]||[];const i=r.findIndex(v=>/netto/i.test(String(v)));d.price=i>=0?i:(d.price!=null&&d.price<r.length?d.price:null)}
+function keepScroll(){const y=scrollY;render().then(()=>scrollTo(0,y))}
+
+/* ---------- tapahtumat ---------- */
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-act]');if(!b)return;
+  const a=b.dataset.act,id=b.dataset.id;
+  if(a==='go'){S.view=b.dataset.v;S.q='';if(S.view==='invlist')S.inv=null;render()}
+  else if(a==='use'){await setActive(id);S.file=null;toast('Excel otettu käyttöön');render()}
+  else if(a==='conf')openCfg(id);
+  else if(a==='delfile'){const f=await get('files',id);const n=(await all('invs')).filter(i=>i.fileId===id);if(!f||!await ask(`Poistetaanko "${f.name}"${n.length?` ja sen ${n.length} inventointia`:''}?`,'Poista',true))return;for(const i of n)await del('invs',i.id);await del('data',id);await del('files',id);if(await getActive()===id)await del('meta','active');S.file=null;render()}
+  else if(a==='sethr'){S.draft.headerRow=+b.dataset.v;guessPrice();keepScroll()}
+  else if(a==='hr'){S.draft.headerRow=Math.max(1,S.draft.headerRow+ +b.dataset.v);guessPrice();keepScroll()}
+  else if(a==='tog'){const d=S.draft,k=b.dataset.k,i=+b.dataset.i;if(k==='price')d.price=d.price===i?null:i;else d[k]=d[k].includes(i)?d[k].filter(x=>x!==i):[...d[k],i].sort((x,y)=>x-y);
+    b.closest('.tg').querySelectorAll('button').forEach(x=>{const kk=x.dataset.k;x.setAttribute('aria-pressed',kk==='price'?d.price===i:d[kk].includes(i))});if(k==='price')document.querySelectorAll('.tg button.pr').forEach(x=>x.setAttribute('aria-pressed',d.price===+x.dataset.i))}
+  else if(a==='savecfg'){if(!S.draft.search.length){document.getElementById('cerr').textContent='Valitse vähintään yksi Hae-sarake.';return}S.cfgFile.cfg=S.draft;await put('files',S.cfgFile);await setActive(S.cfgFile.id);S.file=null;toast('Asetukset tallennettu');S.view='set';render()}
+  else if(a==='openinv'){const inv=await get('invs',id);S.file=null;if(!inv||!await loadFile(inv.fileId)){toast('Inventoinnin Exceliä ei löydy tai sitä ei ole määritetty',true);return}S.inv=inv;S.view='inv';S.invTab='find';S.q='';render()}
+  else if(a==='invtab'){S.invTab=b.dataset.v;S.q='';render()}
+  else if(a==='count')openCount(b.dataset.no);
+  else if(a==='own')openOwn();
+  else if(a==='mclose')closeDlg();
+  else if(a==='deladd'){const k=+b.dataset.k,no=b.dataset.no;if(delArm!==k){delArm=k;openCount(no);return}const it=S.inv.items[no];it.adds.splice(k,1);if(!it.adds.length)delete S.inv.items[no];delArm=-1;await saveInv();closeDlg();toast('Kirjaus poistettu');keepScroll()}
+  else if(a==='closeinv'){if(!await ask('Päätetäänkö inventointi?','Päätä'))return;S.inv.status='closed';S.inv.closed=Date.now();await saveInv();S.view='invlist';toast('Päätetty');render()}
+  else if(a==='reopen'){S.inv.status='open';S.inv.closed=null;await saveInv();render()}
+  else if(a==='delinv'){if(!await askType(`Poistetaanko inventointi "${S.inv.name}" pysyvästi?`))return;await del('invs',S.inv.id);S.inv=null;S.view='invlist';render()}
+  else if(a==='send'){const inv=await get('invs',id);S.file=null;if(!inv||!await loadFile(inv.fileId)){toast('Inventoinnin Exceliä ei löydy',true);return}S.inv=inv;await exportPdf()}
+  else if(a==='backup'){const o={app:'excel-inventointi',v:2,at:Date.now(),files:await all('files'),data:await all('data'),invs:await all('invs'),meta:await all('meta')};saveOut(`varmuuskopio-${today().replace(/\./g,'-')}.json`,JSON.stringify(o))}
+});
+ov.addEventListener('click',e=>{if(e.target===ov&&!dlg.onclick)closeDlg()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&ov.classList.contains('on')&&!dlg.onclick)closeDlg()});
+
+document.addEventListener('input',e=>{
+  if(e.target.id==='q'){S.q=e.target.value;results()}
+  else if(e.target.id==='op'||e.target.id==='oq'){const p=num(document.getElementById('op').value),q=num(document.getElementById('oq').value);document.getElementById('ocalc').textContent=Number.isFinite(p)&&Number.isFinite(q)?`${qf(q)} × ${eur(p)} = ${eur(q*p)}`:''}
+  else if(e.target.id==='qty'){const c=document.getElementById('calc'),no=document.getElementById('cf').dataset.no,it=S.inv.items[no],x=it&&it.custom?null:S.byNo.get(+no),row=x?x.r:it.row,p=it&&it.custom?it.price:priceOf(row),q=num(e.target.value),t=it?tot(it):0;
+    if(Number.isFinite(q)&&Number.isFinite(p))c.textContent=`${qf(q)} × ${eur(p)} = ${eur(q*p)}`+(t?` · yhteensä ${qf(t+q)} kpl = ${eur((t+q)*p)}`:'');else if(Number.isFinite(q)&&t)c.textContent=`Yhteensä ${qf(t+q)} kpl`}
+});
+document.addEventListener('change',async e=>{
+  const t=e.target;
+  if(t.id==='fin'&&t.files[0]){await addFile(t.files[0]);t.value=''}
+  else if(t.id==='rin'&&t.files[0]){try{const o=JSON.parse(await t.files[0].text());if(o.app!=='excel-inventointi')throw 0;
+      if(!await ask(`Palautetaanko varmuuskopio (${o.files.length} Exceliä, ${o.invs.length} inventointia)?`,'Palauta'))return;
+      for(const st of ['files','data','invs','meta'])for(const x of (o[st]||[]))await put(st,x);S.file=null;toast('Varmuuskopio palautettu');render()}catch(_){toast('Tiedosto ei ole tämän sovelluksen varmuuskopio',true)}t.value=''}
+  else if(t.id==='sheet'){S.draft.sheet=t.value;guessAll();render()}
+  else if(t.id==='hr'){S.draft.headerRow=Math.max(1,parseInt(t.value)||1);guessPrice();keepScroll()}
+});
+document.addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(e.target.id==='nf'){const aid=await getActive();if(!await loadFile(aid))return;const n=document.getElementById('nn').value.trim()||'Inventointi '+today();
+    const inv={id:uid(),fileId:aid,name:n,status:'open',created:Date.now(),updated:Date.now(),closed:null,items:{}};
+    try{await put('invs',inv)}catch(_){toast('Tallennus epäonnistui',true);return}S.inv=inv;S.view='inv';S.invTab='find';S.q='';await render();document.getElementById('q')?.focus()}
+  else if(e.target.id==='of'){const nm=document.getElementById('on').value.trim(),pr=num(document.getElementById('op').value),q=num(document.getElementById('oq').value),er=document.getElementById('oerr');
+    if(!nm){er.textContent='Kirjoita nimike.';return}if(!Number.isFinite(pr)){er.textContent='Kirjoita hinta (esim. 12,50).';return}if(!Number.isFinite(q)||q===0){er.textContent='Kirjoita määrä.';return}
+    const key='o'+uid();S.inv.items[key]={custom:true,name:nm,price:pr,row:[],adds:[{q,t:Date.now()}]};const ok=await saveInv();closeDlg();await render();if(ok)toast(`Oma tuote lisätty: ${nm}, ${qf(q)} kpl`)}
+  else if(e.target.id==='cf'){const no=e.target.dataset.no,q=num(document.getElementById('qty').value);
+    if(!Number.isFinite(q)||q===0){document.getElementById('calc').textContent='Kirjoita määrä';return}
+    const x=S.byNo.get(+no),items=S.inv.items;if(!items[no])items[no]={row:(x?x.r:[]).slice(),adds:[]};items[no].adds.push({q,t:Date.now()});
+    const ok=await saveInv(),t=tot(items[no]);closeDlg();S.q='';await render();document.getElementById('q')?.focus();
+    if(ok)toast(`${q>0?'+':''}${qf(q)} kpl → yhteensä ${qf(t)} kpl`)}
+});
+
+/* ---------- PDF ---------- */
+const pt=s=>String(s??'').replace(/[   ]/g,' ').replace(/−/g,'-');
+async function exportPdf(){
+  if(!window.jspdf){toast('PDF-kirjasto ei latautunut. Tarkista verkkoyhteys.',true);return}
+  const {jsPDF}=window.jspdf,i=S.inv,c=S.file.cfg,s=stats(i);
+  const cols=[...new Set(c.search.concat(c.show))].filter(k=>k!==c.price);
+  const doc=new jsPDF({orientation:cols.length>3?'l':'p',unit:'mm',format:'a4'});
+  doc.setFont('helvetica','bold');doc.setFontSize(16);doc.text(pt(i.name),14,16);
+  doc.setFont('helvetica','normal');doc.setFontSize(10);
+  doc.text(pt(`Excel: ${S.file.name}`),14,23);
+  doc.text(pt(`Aloitettu ${dt(i.created)}  ·  ${i.status==='closed'?'Päätetty '+dt(i.closed):'Kesken'}  ·  Tulostettu ${dt(Date.now())}`),14,28);
+  const its=Object.entries(i.items).filter(([,v])=>v.adds.length).sort((a,b)=>(a[1].custom-b[1].custom)||(a[1].custom?0:a[0]-b[0]));
+  const body=its.map(([,v])=>{const q=tot(v),p=itemPrice(v);return [...cols.map((k,j)=>pt(v.custom?(j===0?itemName(v):''):cell(v.row[k]))),pt(qf(q)),pt(eur(p)),pt(eur(q*p))]});
+  const n=cols.length,right={halign:'right'};
+  doc.autoTable({startY:33,head:[[...cols.map(k=>pt(S.hdr[k])),'Määrä',pt(c.price!=null?S.hdr[c.price]:'Hinta'),'Arvo']],body,
+    foot:[[{content:pt(`Yhteensä ${s.rows} riviä`),colSpan:n},pt(qf(s.qty)),'',pt(eur(s.val))]],
+    styles:{fontSize:9,cellPadding:2},headStyles:{fillColor:[29,78,216]},footStyles:{fillColor:[235,238,244],textColor:20,fontStyle:'bold'},
+    columnStyles:{[n]:right,[n+1]:right,[n+2]:right},showFoot:'lastPage',
+    didParseCell:d=>{if((d.section==='head'||d.section==='foot')&&d.column.index>=n)d.cell.styles.halign='right'},
+    didDrawPage:()=>{doc.setFontSize(8);doc.text(pt(`Sivu ${doc.getNumberOfPages()}`),doc.internal.pageSize.getWidth()-14,doc.internal.pageSize.getHeight()-8,{align:'right'})}});
+  const name=(i.name.replace(/[^\p{L}\p{N} ._-]/gu,'').trim()||'inventointi')+'.pdf';
+  await saveOut(name,doc.output('blob'),true);
+}
+
+/* ---------- esimerkkitiedosto (keksittyä dataa), valmiiksi määritetty ---------- */
+const SAMPLE_CFG={sheet:'Hinnasto',headerRow:3,search:[0,1],show:[2,3,4],price:6};
+async function seed(){
+  const files=await all('files');
+  const old=files.find(f=>f.name==='Esimerkki LVI-hinnasto.xlsx');
+  if(old){if(!old.cfg){old.cfg=SAMPLE_CFG;await put('files',old)}if(!await getActive())await setActive(old.id);return}
+  if(files.length){if(!await getActive()){const f=files.find(x=>x.cfg);if(f)await setActive(f.id)}return}
+  let done=false;try{done=localStorage.getItem('eiv-seeded2')==='1'}catch(e){}if(done)return;
+  const P=[['Palloventtiili','DN15 R1/2" sk/sk','kpl',14.9],['Palloventtiili','DN20 R3/4" sk/sk','kpl',19.4],['Palloventtiili','DN25 R1" sk/sk','kpl',31.2],
+  ['Puristusliitin kulma','15 mm Cu','kpl',6.8],['Puristusliitin kulma','22 mm Cu','kpl',9.6],['Puristusliitin T','15 mm Cu','kpl',9.1],['Puristusliitin T','22 mm Cu','kpl',13.4],
+  ['Kupariputki tanko 5 m','15x1,0 mm','m',7.2],['Kupariputki tanko 5 m','22x1,0 mm','m',11.9],['Komposiittiputki','16x2,0 mm rulla 100 m','m',1.35],['Komposiittiputki','20x2,25 mm rulla 100 m','m',2.1],
+  ['PEX-putki suojaputkessa','16x2,2 mm','m',2.45],['Jakotukki lattialämmitys','6-piiri','kpl',189],['Jakotukki käyttövesi','4-lähtö','kpl',74.5],['Termostaattiventtiili','DN10 suora','kpl',22.8],
+  ['Termostaattiventtiili','DN15 kulma','kpl',24.3],['Termostaattianturi','Nesteanturi','kpl',18.9],['Linjasäätöventtiili','DN15','kpl',58.6],['Takaiskuventtiili','DN20','kpl',16.2],
+  ['Varoventtiili','10 bar R1/2"','kpl',27.4],['Sulkuventtiili WC','R3/8" kulma','kpl',9.9],['Lattiakaivo','Ø 50 muovinen','kpl',64],['Lattiakaivon kansi','150x150 RST','kpl',21.5],
+  ['Viemäriputki PP','Ø 50 L=1000','kpl',6.4],['Viemäriputki PP','Ø 110 L=2000','kpl',17.8],['Viemärikäyrä PP','Ø 110 45°','kpl',4.9],['Viemärihaara PP','Ø 110/110 45°','kpl',9.3],
+  ['Pesuallashana','Yksiotteinen kromi','kpl',96],['Keittiöhana','Astianpesukoneventtiilillä','kpl',142],['Suihkusekoitin','Termostaatti 160 cc','kpl',178],
+  ['Kiertovesipumppu','25-60 180 mm','kpl',265],['Paisunta-astia','18 l lämmitys','kpl',58.9],['Lämmönvaihdin','Levy 20 lev','kpl',312],['Lämpömittari','0–120 °C Ø 63','kpl',12.7],
+  ['Painemittari','0–6 bar Ø 63','kpl',11.4],['Putkieriste','15/20 mm 1 m','m',2.8],['Putkieriste','22/20 mm 1 m','m',3.25],['Putkikiinnike','15 mm kumilla','kpl',1.9],
+  ['Putkikiinnike','22 mm kumilla','kpl',2.2],['Kierreteippi','PTFE 12 m','kpl',1.6]];
+  const mfr=['Oras','Uponor','Danfoss','Grundfos','Wavin','Gebo','Kerox','Unidrain'];
+  const rows=[['Esimerkkihinnasto – LVI-tarvikkeet (keksittyä dataa)'],['Hinnat alv 0 %'],['LVI-numero','Tuotenimike','Koko / tarkenne','Yksikkö','Valmistaja','Listahinta','Nettohinta']];
+  P.forEach((p,i)=>{const lvi=String(1000000+((i*7919+4231)%8999999)).slice(0,7);rows.push([lvi,p[0],p[1],p[2],mfr[i%mfr.length],Math.round(p[3]*1.38*100)/100,p[3]])});
+  const id=uid();await put('data',{id,sheets:{Hinnasto:rows}});
+  await put('files',{id,name:'Esimerkki LVI-hinnasto.xlsx',added:Date.now(),sheetNames:['Hinnasto'],cfg:SAMPLE_CFG});
+  await setActive(id);
+  try{localStorage.setItem('eiv-seeded2','1')}catch(e){}
+}
+
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+openDB().then(async()=>{try{if(navigator.storage&&navigator.storage.persist&&!(await navigator.storage.persisted()))await navigator.storage.persist()}catch(e){}try{await seed()}catch(e){}render()});
+}
+</script>
+</body>
+</html>
