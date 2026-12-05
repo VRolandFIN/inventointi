@@ -249,6 +249,16 @@ async function migrate(inv){
   }
   inv.items=items;delete inv.fileId;try{await put('invs',inv)}catch(e){}return inv;
 }
+/* vanhan varmuuskopion inventointi, joka viittaa Exceliin: muunnetaan varmuuskopion omista tiedoista */
+async function migrateRaw(inv,o){
+  if(!inv.fileId)return inv;
+  const f=(o.files||[]).find(x=>x.id===inv.fileId),d=(o.data||[]).find(x=>x.id===inv.fileId);
+  if(f&&f.cfg&&d){const c=f.cfg,rows=d.sheets[c.sheet]||[],hdr=(rows[c.headerRow-1]||[]).map((v,i)=>String(v??'').trim()||('Sarake '+colL(i))),items={};
+    for(const [k,it] of Object.entries(inv.items)){if(it.custom){items[k]={custom:true,title:(it.name||'')+' (oma tuote)',det:[],price:it.price,priceLbl:'Hinta',adds:it.adds};continue}
+      const r=it.row||[];items[f.id+':'+k]={fid:f.id,file:f.name,title:c.search.map(j=>r[j]).filter(v=>v!==''&&v!=null).map(cell).join(' · ')||'Rivi',det:c.show.filter(j=>!c.search.includes(j)&&j!==c.price).map(j=>[hdr[j]||'',cell(r[j])]),price:c.price==null?null:num(r[c.price]),priceLbl:c.price==null?'Hinta':(hdr[c.price]||'Hinta'),adds:it.adds}}
+    inv.items=items;delete inv.fileId;return inv}
+  return inv;
+}
 async function allInvs(){const l=await all('invs');for(const i of l)if(i.fileId)await migrate(i);return l}
 
 /* ---------- näkymät ---------- */
@@ -442,7 +452,7 @@ document.addEventListener('click',async e=>{
   else if(a==='reopen'){S.inv.status='open';S.inv.closed=null;await saveInv();render()}
   else if(a==='delinv'){if(!await askType(`Poistetaanko inventointi "${S.inv.name}" pysyvästi?`))return;await del('invs',S.inv.id);S.inv=null;S.view='invlist';render()}
   else if(a==='send'){const inv=await migrate(await get('invs',id));if(!inv)return;S.inv=inv;await exportPdf()}
-  else if(a==='backup'){const o={app:'excel-inventointi',v:3,at:Date.now(),files:await all('files'),data:await all('data'),invs:await all('invs')};saveOut(`varmuuskopio-${today().replace(/\./g,'-')}.json`,JSON.stringify(o),true)}
+  else if(a==='backup'){const o={app:'excel-inventointi',v:4,at:Date.now(),invs:await allInvs()};saveOut(`varmuuskopio-${today().replace(/\./g,'-')}.json`,JSON.stringify(o),true)}
 });
 ov.addEventListener('click',e=>{if(e.target===ov&&!dlg.onclick)closeDlg()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&ov.classList.contains('on')&&!dlg.onclick)closeDlg()});
@@ -457,8 +467,8 @@ document.addEventListener('change',async e=>{
   const t=e.target;
   if(t.id==='fin'&&t.files[0]){await addFile(t.files[0]);t.value=''}
   else if(t.id==='rin'&&t.files[0]){try{const o=JSON.parse(await t.files[0].text());if(o.app!=='excel-inventointi')throw 0;
-      if(!await ask(`Palautetaanko varmuuskopio (${o.files.length} Exceliä, ${o.invs.length} inventointia)?`,'Palauta'))return;
-      for(const st of ['files','data','invs'])for(const x of (o[st]||[]))await put(st,x);dirty();toast('Varmuuskopio palautettu');render()}catch(_){toast('Tiedosto ei ole tämän sovelluksen varmuuskopio',true)}t.value=''}
+      const invs=o.invs||[];if(!await ask(`Palautetaanko ${invs.length} inventointia?`,'Palauta'))return;
+      for(const x of invs)await put('invs',await migrateRaw(x,o));toast('Varmuuskopio palautettu');render()}catch(_){toast('Tiedosto ei ole tämän sovelluksen varmuuskopio',true)}t.value=''}
   else if(t.id==='sheet'){S.draft.sheet=t.value;guessAll();render()}
   else if(t.id==='hr'){S.draft.headerRow=Math.max(1,parseInt(t.value)||1);guessPrice();keepScroll()}
 });
