@@ -186,7 +186,12 @@ const del=(st,id)=>idb?op(st,'readwrite',s=>s.delete(id)):(mem[st].delete(id),Pr
 
 async function saveOut(name,data,share){
   const b=data instanceof Blob?data:new Blob([data],{type:'application/json'});
-  if(share){try{const f=new File([b],name,{type:b.type||'application/pdf'});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});return}}catch(e){if(e&&e.name==='AbortError')return}}
+  if(share){try{
+    let f=new File([b],name,{type:b.type||'application/pdf'});
+    /* Android Chrome ei jaa .json-tiedostoja: jaetaan silloin samana sisältönä .txt-tiedostona */
+    if(navigator.canShare&&!navigator.canShare({files:[f]})&&name.endsWith('.json'))f=new File([b],name.replace(/\.json$/,'.txt'),{type:'text/plain'});
+    if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:f.name});return}
+  }catch(e){if(e&&e.name==='AbortError')return}}
   try{const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),8000)}catch(e){toast('Tiedoston tallennus ei onnistunut tässä näkymässä',true)}
 }
 
@@ -311,7 +316,7 @@ async function vSet(){
   return `<div class="row"><label class="btn primary full">+ Lataa Excel<input type="file" id="fin" accept=".xlsx,.xls,.xlsm,.ods,.csv"></label></div>
   <div class="sec"><h2>Excelit</h2><div class="list">${files.map(f=>`<div class="fi"><div class="ih"><b>${esc(f.name)}</b>${f.cfg?'':'<span class="pill need">Määrittämättä</span>'}</div><div class="row"><button data-act="conf" data-id="${esc(f.id)}">Määritä</button><button class="danger" data-act="delfile" data-id="${esc(f.id)}">Poista</button></div></div>`).join('')||'<div class="empty">Ei Exceleitä</div>'}</div></div>
   <div class="sec"><h2>Tallennus</h2><p class="mut small" style="margin:0" id="pst"></p></div>
-  <div class="sec"><h2>Varmuuskopio</h2><div class="row"><button data-act="backup">Lataa varmuuskopio</button><label class="btn">Palauta varmuuskopio<input type="file" id="rin" accept=".json"></label></div></div>`;
+  <div class="sec"><h2>Varmuuskopio</h2><div class="row"><button data-act="backup">Lähetä varmuuskopio</button><label class="btn">Palauta varmuuskopio<input type="file" id="rin" accept=".json,.txt,application/json,text/plain"></label></div></div>`;
 }
 
 function vCfg(){
@@ -437,7 +442,7 @@ document.addEventListener('click',async e=>{
   else if(a==='reopen'){S.inv.status='open';S.inv.closed=null;await saveInv();render()}
   else if(a==='delinv'){if(!await askType(`Poistetaanko inventointi "${S.inv.name}" pysyvästi?`))return;await del('invs',S.inv.id);S.inv=null;S.view='invlist';render()}
   else if(a==='send'){const inv=await migrate(await get('invs',id));if(!inv)return;S.inv=inv;await exportPdf()}
-  else if(a==='backup'){const o={app:'excel-inventointi',v:3,at:Date.now(),files:await all('files'),data:await all('data'),invs:await all('invs')};saveOut(`varmuuskopio-${today().replace(/\./g,'-')}.json`,JSON.stringify(o))}
+  else if(a==='backup'){const o={app:'excel-inventointi',v:3,at:Date.now(),files:await all('files'),data:await all('data'),invs:await all('invs')};saveOut(`varmuuskopio-${today().replace(/\./g,'-')}.json`,JSON.stringify(o),true)}
 });
 ov.addEventListener('click',e=>{if(e.target===ov&&!dlg.onclick)closeDlg()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&ov.classList.contains('on')&&!dlg.onclick)closeDlg()});
