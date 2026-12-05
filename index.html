@@ -63,6 +63,7 @@ input,select{min-height:50px;font-size:16px;border:1px solid #b9bfc9;padding:0 1
 .info{padding:14px 16px;background:var(--soft);color:var(--mut);font-size:14px}
 .inst{border:2px solid var(--acc);background:var(--accSoft);padding:16px;margin-bottom:16px}
 .inst h2{margin-bottom:6px}.inst p{margin:0 0 10px}.inst ol{margin:0;padding-left:22px}.inst li{margin:4px 0}
+.fn{margin:8px 0 0;font-size:12px;color:var(--mut)}
 .empty{padding:24px 16px;border:1px dashed #b9bfc9;text-align:center;color:var(--mut)}
 .empty b{display:block;color:var(--ink);margin-bottom:4px}
 </style>
@@ -182,8 +183,6 @@ const put=(st,o)=>idb?op(st,'readwrite',s=>s.put(o)):(mem[st].set(o.id,JSON.pars
 const get=(st,id)=>idb?op(st,'readonly',s=>s.get(id)):Promise.resolve(mem[st].get(id));
 const all=st=>idb?op(st,'readonly',s=>s.getAll()):Promise.resolve([...mem[st].values()]);
 const del=(st,id)=>idb?op(st,'readwrite',s=>s.delete(id)):(mem[st].delete(id),Promise.resolve());
-async function getActive(){const m=await get('meta','active');return m?m.fileId:null}
-const setActive=id=>put('meta',{id:'active',fileId:id});
 
 async function saveOut(name,data,share){
   const b=data instanceof Blob?data:new Blob([data],{type:'application/json'});
@@ -192,28 +191,58 @@ async function saveOut(name,data,share){
 }
 
 /* ---------- tila ---------- */
-const S={view:'home',file:null,data:null,hdr:[],rows:[],byNo:new Map(),inv:null,invTab:'find',q:'',draft:null};
+const S={view:'home',idx:null,files:new Map(),byId:new Map(),inv:null,invTab:'find',q:'',draft:null,cfgFile:null,cfgData:null};
+const dirty=()=>{S.idx=null};
 
-async function loadFile(id){
-  if(S.file&&S.file.id===id&&S.data)return true;
-  const f=await get('files',id),d=await get('data',id);if(!f||!d||!f.cfg)return false;
-  S.file=f;S.data=d;prep();return true;
+/* kaikkien määritettyjen Excelien rivit yhteen hakuun */
+async function ensureIdx(){
+  if(S.idx)return S.idx.length>0;
+  const files=new Map(),idx=[];
+  for(const f of (await all('files')).sort((a,b)=>a.added-b.added)){
+    if(!f.cfg)continue;const d=await get('data',f.id);if(!d)continue;
+    const c=f.cfg,rows=d.sheets[c.sheet]||[],h=c.headerRow-1;let w=0;for(const r of rows)w=Math.max(w,r.length);
+    const hdr=Array.from({length:w},(_,i)=>String((rows[h]||[])[i]??'').trim()||('Sarake '+colL(i)));
+    files.set(f.id,{meta:f,hdr});
+    for(let i=h+1;i<rows.length;i++){const r=rows[i];if(!r||r.every(v=>v===''||v==null))continue;idx.push({id:f.id+':'+(i+1),fid:f.id,o:idx.length,r,f:c.search.map(k=>norm(cell(r[k])))})}
+  }
+  S.files=files;S.idx=idx;S.byId=new Map(idx.map(x=>[x.id,x]));return idx.length>0;
 }
-function prep(){
-  const c=S.file.cfg,rows=S.data.sheets[c.sheet]||[],h=c.headerRow-1;
-  let w=0;for(const r of rows)w=Math.max(w,r.length);
-  S.hdr=Array.from({length:w},(_,i)=>String((rows[h]||[])[i]??'').trim()||('Sarake '+colL(i)));
-  S.rows=[];
-  for(let i=h+1;i<rows.length;i++){const r=rows[i];if(!r||r.every(v=>v===''||v==null))continue;S.rows.push({no:i+1,r,hay:c.search.map(k=>cell(r[k])).join(' ').toLowerCase()})}
-  S.byNo=new Map(S.rows.map(x=>[x.no,x]));
+/* rivin tiedot näyttöä ja inventointia varten (tallennetaan inventointiin sellaisenaan) */
+function snap(x){
+  const F=S.files.get(x.fid),c=F.meta.cfg;
+  return{fid:x.fid,file:F.meta.name,title:c.search.map(k=>x.r[k]).filter(v=>v!==''&&v!=null).map(cell).join(' · ')||'Rivi',
+    det:c.show.filter(k=>!c.search.includes(k)&&k!==c.price).map(k=>[F.hdr[k],cell(x.r[k])]),
+    price:c.price==null?null:num(x.r[c.price]),priceLbl:c.price==null?'Hinta':F.hdr[c.price]};
 }
-function find(q){const t=q.toLowerCase().split(/\s+/).filter(Boolean);if(!t.length)return[];return S.rows.filter(x=>t.every(w=>x.hay.includes(w)))}
+const norm=v=>String(v??'').toLowerCase().replace(/(\p{L})(\p{N})/gu,'$1 $2').replace(/(\p{N})(\p{L})/gu,'$1 $2').replace(/\s+/g,' ').trim();
+const rxe=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+/* jokaisen hakusanan pitää alkaa jonkin sanan alusta; ei kirjoitusvirheiden korjausta */
+function matcher(q){
+  const t=q.trim().split(/\s+/).map(norm).filter(Boolean);if(!t.length)return null;
+  const rx=t.map(w=>({w,re:new RegExp('(^|[^\\p{L}\\p{N}])'+rxe(w),'u')}));
+  return fields=>{let sc=0;
+    for(const {w,re} of rx){let best=-1;
+      fields.forEach((f,fi)=>{const m=re.exec(f);if(!m)return;let p=1;const e=m.index+m[0].length;if(e===f.length||!/[\p{L}\p{N}]/u.test(f[e]))p+=2;if(m.index===0)p+=1;if(f===w)p+=5;p+=Math.max(0,2-fi)*0.5;if(p>best)best=p});
+      if(best<0)return -1;sc+=best}
+    return sc}
+}
+function find(q){const m=matcher(q);if(!m)return[];const out=[];for(const x of S.idx){const s=m(x.f);if(s>=0)out.push([s,x])}out.sort((a,b)=>b[0]-a[0]||a[1].o-b[1].o);return out.map(o=>o[1])}
 const tot=it=>it.adds.reduce((a,b)=>a+b.q,0);
-const priceOf=row=>S.file.cfg.price==null?NaN:num(row[S.file.cfg.price]);
-const itemPrice=it=>it.custom?it.price:priceOf(it.row);
-const itemName=it=>it.name+' (oma tuote)';
-function stats(inv){let rows=0,qty=0,val=0;for(const k in inv.items){const it=inv.items[k];if(!it.adds.length)continue;rows++;const q=tot(it);qty+=q;const p=itemPrice(it);if(Number.isFinite(p))val+=q*p}return{rows,qty,val}}
-function statsRaw(inv,cfg){let rows=0,val=0,qty=0;for(const k in inv.items){const it=inv.items[k];if(!it.adds.length)continue;rows++;qty+=tot(it);const p=it.custom?it.price:cfg&&cfg.price!=null?num(it.row[cfg.price]):NaN;if(Number.isFinite(p))val+=tot(it)*p}return{rows,val,qty}}
+const okp=p=>typeof p==='number'&&Number.isFinite(p);
+function stats(inv){let rows=0,qty=0,val=0;for(const k in inv.items){const it=inv.items[k];if(!it.adds.length)continue;rows++;const q=tot(it);qty+=q;if(okp(it.price))val+=q*it.price}return{rows,qty,val}}
+
+/* vanhan version inventoinnit (yksi Excel, rivinumerot) uuteen muotoon */
+async function migrate(inv){
+  if(!inv||!inv.fileId)return inv;
+  await ensureIdx();const F=S.files.get(inv.fileId),items={};
+  for(const [k,it] of Object.entries(inv.items)){
+    if(it.custom){items[k]={custom:true,title:(it.name||it.title||'')+' (oma tuote)',det:[],price:it.price,priceLbl:'Hinta',adds:it.adds};continue}
+    if(F)items[inv.fileId+':'+k]={...snap({fid:inv.fileId,r:it.row}),adds:it.adds};
+    else items[inv.fileId+':'+k]={fid:inv.fileId,file:'',title:(it.row||[]).filter(v=>v!=='').slice(0,2).map(cell).join(' · '),det:[],price:null,priceLbl:'Hinta',adds:it.adds};
+  }
+  inv.items=items;delete inv.fileId;try{await put('invs',inv)}catch(e){}return inv;
+}
+async function allInvs(){const l=await all('invs');for(const i of l)if(i.fileId)await migrate(i);return l}
 
 /* ---------- näkymät ---------- */
 function setBar(title,back){bar.innerHTML=(back?`<button class="back" data-act="go" data-v="${back}">‹ Takaisin</button>`:'')+`<h1>${esc(title)}</h1>`}
@@ -254,16 +283,15 @@ function installBox(){
 function needExcel(){return `<div class="empty"><b>Ei Exceliä</b><button class="primary full" style="margin-top:12px" data-act="go" data-v="set">Asetuksiin</button></div>`}
 
 async function vSearch(){
-  const aid=await getActive();if(!aid||!await loadFile(aid))return needExcel();
+  if(!await ensureIdx())return needExcel();
   return `<div class="sbar"><input id="q" type="search" placeholder="Hae" value="${esc(S.q)}" autocomplete="off" enterkeyhint="search"></div><div id="res"></div>`;
 }
 
 async function vInvList(){
-  const aid=await getActive(),files=await all('files'),fm=new Map(files.map(f=>[f.id,f]));
-  const invs=(await all('invs')).sort((a,b)=>(a.status===b.status?0:a.status==='open'?-1:1)||b.updated-a.updated);
-  const can=aid&&fm.get(aid)&&fm.get(aid).cfg;
+  const can=await ensureIdx();
+  const invs=(await allInvs()).sort((a,b)=>(a.status===b.status?0:a.status==='open'?-1:1)||b.updated-a.updated);
   return `${can?`<form class="newinv" id="nf"><input id="nn" value="Inventointi ${esc(today())}" aria-label="Inventoinnin nimi"><button class="primary">+ Uusi inventointi</button></form>`:needExcel()}
-  <div class="sec"><h2>Inventoinnit</h2><div class="list">${invs.map(i=>{const f=fm.get(i.fileId),s=statsRaw(i,f&&f.cfg);const cl=i.status==='closed';return `<div class="inv"><button class="ib" data-act="openinv" data-id="${esc(i.id)}"><div class="ih"><b>${esc(i.name)}</b><span class="pill ${cl?'done':'open'}">${cl?'Päätetty':'Avoin'}</span></div>
+  <div class="sec"><h2>Inventoinnit</h2><div class="list">${invs.map(i=>{const s=stats(i),cl=i.status==='closed';return `<div class="inv"><button class="ib" data-act="openinv" data-id="${esc(i.id)}"><div class="ih"><b>${esc(i.name)}</b><span class="pill ${cl?'done':'open'}">${cl?'Päätetty':'Avoin'}</span></div>
   <div class="is"><div><b>${s.rows}</b><span>riviä</span></div><div><b>${esc(qf(s.qty))}</b><span>kpl</span></div><div><b>${esc(eur(s.val))}</b><span>arvo</span></div></div>
 </button>
   ${cl?`<button class="primary send" data-act="send" data-id="${esc(i.id)}">Lähetä PDF</button>`:''}</div>`}).join('')||'<div class="empty">Ei inventointeja</div>'}</div></div>`;
@@ -271,21 +299,21 @@ async function vInvList(){
 
 function vInv(){
   const i=S.inv,s=stats(i),cl=i.status==='closed';
-  return `${cl?'<p class="note" style="margin:0 0 12px">Päätetty</p>':''}<span id="sv" hidden></span>
+  return `${cl?'<p class="note" style="margin:0 0 12px">Päätetty</p>':''}
   <div class="sbar"><input id="q" type="search" placeholder="${S.invTab==='find'?'Hae':'Hae inventoiduista'}" value="${esc(S.q)}" autocomplete="off" enterkeyhint="search"></div><div id="res"></div>
   <div class="actions">${cl?'':'<button data-act="own">+ Oma tuote</button>'}${S.invTab==='find'?`<button data-act="invtab" data-v="done">Inventoidut (${s.rows})</button>`:'<button data-act="invtab" data-v="find">Takaisin hakuun</button>'}${cl?'<button class="primary" data-act="reopen">Avaa uudelleen</button>':'<button class="primary" data-act="closeinv">Päätä inventointi</button>'}<button class="danger" data-act="delinv">Poista</button></div>`;
 }
 
 async function vSet(){
-  const aid=await getActive(),files=(await all('files')).sort((a,b)=>b.added-a.added);
+  const files=(await all('files')).sort((a,b)=>a.added-b.added);
   return `<div class="row"><label class="btn primary full">+ Lataa Excel<input type="file" id="fin" accept=".xlsx,.xls,.xlsm,.ods,.csv"></label></div>
-  <div class="sec"><h2>Excelit</h2><div class="list">${files.map(f=>`<div class="fi"><div class="ih"><b>${esc(f.name)}</b>${f.id===aid?'<span class="pill open">Käytössä</span>':f.cfg?'':'<span class="pill need">Määrittämättä</span>'}</div><div class="row">${f.id!==aid&&f.cfg?`<button data-act="use" data-id="${esc(f.id)}">Ota käyttöön</button>`:''}<button data-act="conf" data-id="${esc(f.id)}">Määritä</button><button class="danger" data-act="delfile" data-id="${esc(f.id)}">Poista</button></div></div>`).join('')||'<div class="empty">Ei Exceleitä</div>'}</div></div>
+  <div class="sec"><h2>Excelit</h2><div class="list">${files.map(f=>`<div class="fi"><div class="ih"><b>${esc(f.name)}</b>${f.cfg?'':'<span class="pill need">Määrittämättä</span>'}</div><div class="row"><button data-act="conf" data-id="${esc(f.id)}">Määritä</button><button class="danger" data-act="delfile" data-id="${esc(f.id)}">Poista</button></div></div>`).join('')||'<div class="empty">Ei Exceleitä</div>'}</div></div>
   <div class="sec"><h2>Tallennus</h2><p class="mut small" style="margin:0" id="pst"></p></div>
   <div class="sec"><h2>Varmuuskopio</h2><div class="row"><button data-act="backup">Lataa varmuuskopio</button><label class="btn">Palauta varmuuskopio<input type="file" id="rin" accept=".json"></label></div></div>`;
 }
 
 function vCfg(){
-  const d=S.draft,rows=S.data.sheets[d.sheet]||[];let w=0;for(const r of rows.slice(0,300))w=Math.max(w,r.length);
+  const d=S.draft,rows=S.cfgData.sheets[d.sheet]||[];let w=0;for(const r of rows.slice(0,300))w=Math.max(w,r.length);
   const h=d.headerRow-1,hdr=Array.from({length:w},(_,i)=>String((rows[h]||[])[i]??'').trim()||('Sarake '+colL(i)));
   const first=rows.slice(h+1).find(r=>r&&r.some(v=>v!==''))||[];
   const pn=Math.min(rows.length,Math.max(10,d.headerRow+4));
@@ -299,41 +327,40 @@ function vCfg(){
   <div class="savebar"><p class="err" id="cerr"></p><button class="primary" data-act="savecfg">Tallenna</button></div>`;
 }
 
-function card(no,row,mode){
-  const c=S.file.cfg,it=S.inv&&S.view==='inv'&&S.inv.items[no],t=it&&it.adds.length?tot(it):null,cu=it&&it.custom,p=cu?it.price:priceOf(row);
-  const title=cu?esc(itemName(it)):c.search.map(k=>row[k]).filter(v=>v!==''&&v!=null).map(v=>esc(cell(v))).join(' · ')||'Rivi '+no;
-  const det=cu?`<div><dt>Nettohinta</dt><dd>${esc(eur(p))}</dd></div>`:c.show.filter(k=>!c.search.includes(k)&&k!==c.price).map(k=>`<div><dt>${esc(S.hdr[k])}</dt><dd>${esc(cell(row[k]))||'–'}</dd></div>`).join('')+(c.price!=null?`<div><dt>${esc(S.hdr[c.price])}</dt><dd>${esc(eur(p))}</dd></div>`:'');
+function detHtml(v){return v.det.map(([l,val])=>`<div><dt>${esc(l)}</dt><dd>${esc(val)||'–'}</dd></div>`).join('')+`<div><dt>${esc(v.priceLbl||'Hinta')}</dt><dd>${esc(eur(v.price))}</dd></div>`}
+function card(id,v,mode){
+  const it=S.view==='inv'&&S.inv.items[id],t=it&&it.adds.length?tot(it):null;
   let extra='';
-  if(mode==='done')extra=`<div class="qv"><span>${esc(qf(t))} kpl</span><span>${esc(eur(t*p))}</span></div>`;
+  if(mode==='done')extra=`<div class="qv"><span>${esc(qf(t))} kpl</span><span>${esc(eur(okp(v.price)?t*v.price:NaN))}</span></div>`;
   else if(t!=null)extra=`<span class="tag">⚠ Inventoitu jo ${esc(qf(t))} kpl</span>`;
+  const fn=!v.custom&&S.files.size>1&&v.file?`<p class="fn">${esc(v.file)}</p>`:'';
   const tag=mode==='plain'?'div':'button';
-  return `<${tag} class="card${t!=null&&mode!=='done'?' hit':''}" ${tag==='button'?`data-act="count" data-no="${no}"`:''}><div class="t">${title}</div>${det?`<dl>${det}</dl>`:''}${extra}</${tag}>`;
+  return `<${tag} class="card${t!=null&&mode!=='done'?' hit':''}" ${tag==='button'?`data-act="count" data-id="${esc(id)}"`:''}><div class="t">${esc(v.title)}</div><dl>${detHtml(v)}</dl>${fn}${extra}</${tag}>`;
 }
 
 function results(){
   const box=document.getElementById('res');if(!box)return;
   if(S.view==='inv'&&S.invTab==='done'){
-    const t=S.q.toLowerCase().split(/\s+/).filter(Boolean),c=S.file.cfg;
+    const m=matcher(S.q);
     let it=Object.entries(S.inv.items).filter(([,v])=>v.adds.length).sort((a,b)=>b[1].adds.at(-1).t-a[1].adds.at(-1).t);
-    if(t.length)it=it.filter(([,v])=>{const h=(v.custom?v.name:c.search.concat(c.show).map(k=>cell(v.row[k])).join(' ')).toLowerCase();return t.every(w=>h.includes(w))});
-    box.innerHTML=it.length?it.map(([no,v])=>card(no,v.row,'done')).join(''):'<div class="empty">Ei vielä rivejä</div>';return;
+    if(m)it=it.filter(([,v])=>m([norm(v.title),...v.det.map(d=>norm(d[1]))])>=0);
+    box.innerHTML=it.length?it.map(([id,v])=>card(id,v,'done')).join(''):'<div class="empty">Ei vielä rivejä</div>';return;
   }
   if(!S.q.trim()){box.innerHTML='';return}
-  const r=find(S.q),max=60;
-  box.innerHTML=(r.length?'':'<p class="cnt">Ei osumia</p>')+r.slice(0,max).map(x=>card(x.no,x.r,S.view==='inv'?'inv':'plain')).join('');
+  const r=find(S.q).slice(0,60);
+  box.innerHTML=(r.length?'':'<p class="cnt">Ei osumia</p>')+r.map(x=>card(x.id,snap(x),S.view==='inv'?'inv':'plain')).join('');
 }
 
 /* ---------- laskentaikkuna ---------- */
 let delArm=-1;
-function openCount(no){
-  const i=S.inv,it=i.items[no],cu=it&&it.custom,x=cu?null:S.byNo.get(+no),row=x?x.r:it.row,c=S.file.cfg,cl=i.status==='closed';
-  const has=it&&it.adds.length,t=has?tot(it):0,p=cu?it.price:priceOf(row);
-  const title=cu?esc(itemName(it)):c.search.map(k=>row[k]).filter(v=>v!==''&&v!=null).map(v=>esc(cell(v))).join(' · ')||'Rivi '+no;
-  const det=cu?`<div><dt>Nettohinta</dt><dd>${esc(eur(p))}</dd></div>`:[...new Set(c.show.concat(c.price!=null?[c.price]:[]))].filter(k=>!c.search.includes(k)).map(k=>`<div><dt>${esc(S.hdr[k])}</dt><dd>${esc(k===c.price?eur(p):cell(row[k]))||'–'}</dd></div>`).join('');
-  dlg.innerHTML=`<div class="hd"><h3>${title}</h3><button class="x" data-act="mclose" aria-label="Sulje">×</button></div>
-  ${det?`<dl>${det}</dl>`:''}
-  ${has?`<div class="warnbox">⚠ Jo inventoitu: <b>${esc(qf(t))} kpl</b><ul class="hist">${it.adds.map((a,k)=>`<li><span>${a.q>0?'+':''}${esc(qf(a.q))} kpl · ${esc(dt(a.t))}</span>${cl?'':`<button data-act="deladd" data-no="${no}" data-k="${k}">${delArm===k?'Vahvista poisto':'Poista'}</button>`}</li>`).join('')}</ul></div>`:''}
-  ${cl?'':`<form id="cf" data-no="${no}"><label class="qlab" for="qty">${has?'Lisää määrä':'Määrä'}</label><div class="qrow"><input id="qty" inputmode="decimal" autocomplete="off" placeholder="0" enterkeyhint="done"><button class="primary">${has?'Lisää':'Tallenna'}</button></div><p class="calc" id="calc"></p></form>`}`;
+function viewOf(id){const it=S.inv.items[id];if(it)return it;const x=S.byId.get(id);return x?snap(x):null}
+function openCount(id){
+  const i=S.inv,it=i.items[id],v=viewOf(id),cl=i.status==='closed';if(!v)return;
+  const has=it&&it.adds.length,t=has?tot(it):0;
+  dlg.innerHTML=`<div class="hd"><h3>${esc(v.title)}</h3><button class="x" data-act="mclose" aria-label="Sulje">×</button></div>
+  <dl>${detHtml(v)}</dl>
+  ${has?`<div class="warnbox">⚠ Jo inventoitu: <b>${esc(qf(t))} kpl</b><ul class="hist">${it.adds.map((a,k)=>`<li><span>${a.q>0?'+':''}${esc(qf(a.q))} kpl · ${esc(dt(a.t))}</span>${cl?'':`<button data-act="deladd" data-id="${esc(id)}" data-k="${k}">${delArm===k?'Vahvista poisto':'Poista'}</button>`}</li>`).join('')}</ul></div>`:''}
+  ${cl?'':`<form id="cf" data-id="${esc(id)}"><label class="qlab" for="qty">${has?'Lisää määrä':'Määrä'}</label><div class="qrow"><input id="qty" inputmode="decimal" autocomplete="off" placeholder="0" enterkeyhint="done"><button class="primary">${has?'Lisää':'Tallenna'}</button></div><p class="calc" id="calc"></p></form>`}`;
   ov.classList.add('on');
   const q=document.getElementById('qty');if(q)setTimeout(()=>q.focus(),60);
 }
@@ -349,7 +376,7 @@ function closeDlg(){ov.classList.remove('on');dlg.innerHTML='';delArm=-1}
 
 async function saveInv(){
   S.inv.updated=Date.now();
-  try{await put('invs',S.inv);const sv=document.getElementById('sv');if(sv)sv.textContent='✓ Tallennettu '+tm(S.inv.updated);return true}
+  try{await put('invs',S.inv);return true}
   catch(e){toast('TALLENNUS EPÄONNISTUI – ota varmuuskopio',true);return false}
 }
 function ask(text,ok,danger){return new Promise(res=>{dlg.innerHTML=`<h3>${esc(text)}</h3><div class="actions"><button data-a="n">Peruuta</button><button class="${danger?'danger':'primary'}" data-a="y">${esc(ok)}</button></div>`;ov.classList.add('on');dlg.onclick=e=>{const b=e.target.closest('[data-a]');if(!b)return;dlg.onclick=null;closeDlg();res(b.dataset.a==='y')}})}
@@ -361,7 +388,7 @@ function askType(text){return new Promise(res=>{
   dlg.onclick=e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;dlg.onclick=null;closeDlg();res(b.dataset.a==='y')}})}
 /* ---------- Excel ---------- */
 async function addFile(f){
-  if(!window.XLSX){toast('Excel-lukija ei latautunut. Tarkista verkkoyhteys.',true);return}
+  if(!window.XLSX){toast('Excel-lukija ei latautunut.',true);return}
   try{toast('Luetaan '+f.name+'…');
     const wb=XLSX.read(await f.arrayBuffer(),{type:'array',cellDates:true}),sheets={};
     for(const n of wb.SheetNames){const ws=wb.Sheets[n];if(ws['!ref']){const r=XLSX.utils.decode_range(ws['!ref']);r.s.r=0;r.s.c=0;ws['!ref']=XLSX.utils.encode_range(r)}
@@ -372,17 +399,17 @@ async function addFile(f){
 }
 async function openCfg(id){
   const f=await get('files',id),d=await get('data',id);if(!f||!d)return;
-  S.cfgFile=f;S.data=d;S.file=null;
+  S.cfgFile=f;S.cfgData=d;
   S.draft=f.cfg?JSON.parse(JSON.stringify(f.cfg)):{sheet:f.sheetNames[0],headerRow:1,search:[],show:[],price:null};
   if(!f.cfg)guessAll();S.view='cfg';render();
 }
 function guessAll(){
-  const d=S.draft,rows=S.data.sheets[d.sheet]||[];
+  const d=S.draft,rows=S.cfgData.sheets[d.sheet]||[];
   const i=rows.slice(0,30).findIndex(r=>r&&r.filter(v=>typeof v==='string'&&v.trim()).length>=3);
   d.headerRow=i>=0?i+1:1;const h=rows[d.headerRow-1]||[],m=re=>h.map((v,k)=>re.test(String(v))?k:-1).filter(k=>k>=0);
   d.search=m(/lvi|koodi|tuotenumero|nimike|nimi/i);d.show=m(/koko|tarkenne|yksikkö|valmistaja/i).filter(k=>!d.search.includes(k));d.price=null;guessPrice();
 }
-function guessPrice(){const d=S.draft,r=(S.data.sheets[d.sheet]||[])[d.headerRow-1]||[];const i=r.findIndex(v=>/netto/i.test(String(v)));d.price=i>=0?i:(d.price!=null&&d.price<r.length?d.price:null)}
+function guessPrice(){const d=S.draft,r=(S.cfgData.sheets[d.sheet]||[])[d.headerRow-1]||[];const i=r.findIndex(v=>/netto/i.test(String(v)));d.price=i>=0?i:(d.price!=null&&d.price<r.length?d.price:null)}
 function keepScroll(){const y=scrollY;render().then(()=>scrollTo(0,y))}
 
 /* ---------- tapahtumat ---------- */
@@ -391,25 +418,24 @@ document.addEventListener('click',async e=>{
   const a=b.dataset.act,id=b.dataset.id;
   if(a==='go'){S.view=b.dataset.v;S.q='';if(S.view==='invlist')S.inv=null;render()}
   else if(a==='install'){if(bip){bip.prompt();bip.userChoice.finally(()=>{bip=null;render()})}}
-  else if(a==='use'){await setActive(id);S.file=null;toast('Excel otettu käyttöön');render()}
   else if(a==='conf')openCfg(id);
-  else if(a==='delfile'){const f=await get('files',id);const n=(await all('invs')).filter(i=>i.fileId===id);if(!f||!await ask(`Poistetaanko "${f.name}"${n.length?` ja sen ${n.length} inventointia`:''}?`,'Poista',true))return;for(const i of n)await del('invs',i.id);await del('data',id);await del('files',id);if(await getActive()===id)await del('meta','active');S.file=null;render()}
+  else if(a==='delfile'){const f=await get('files',id);if(!f||!await ask(`Poistetaanko "${f.name}"? Inventoinnit säilyvät.`,'Poista',true))return;await del('data',id);await del('files',id);dirty();render()}
   else if(a==='sethr'){S.draft.headerRow=+b.dataset.v;guessPrice();keepScroll()}
   else if(a==='hr'){S.draft.headerRow=Math.max(1,S.draft.headerRow+ +b.dataset.v);guessPrice();keepScroll()}
   else if(a==='tog'){const d=S.draft,k=b.dataset.k,i=+b.dataset.i;if(k==='price')d.price=d.price===i?null:i;else d[k]=d[k].includes(i)?d[k].filter(x=>x!==i):[...d[k],i].sort((x,y)=>x-y);
     b.closest('.tg').querySelectorAll('button').forEach(x=>{const kk=x.dataset.k;x.setAttribute('aria-pressed',kk==='price'?d.price===i:d[kk].includes(i))});if(k==='price')document.querySelectorAll('.tg button.pr').forEach(x=>x.setAttribute('aria-pressed',d.price===+x.dataset.i))}
-  else if(a==='savecfg'){if(!S.draft.search.length){document.getElementById('cerr').textContent='Valitse vähintään yksi Hae-sarake.';return}S.cfgFile.cfg=S.draft;await put('files',S.cfgFile);await setActive(S.cfgFile.id);S.file=null;toast('Asetukset tallennettu');S.view='set';render()}
-  else if(a==='openinv'){const inv=await get('invs',id);S.file=null;if(!inv||!await loadFile(inv.fileId)){toast('Inventoinnin Exceliä ei löydy tai sitä ei ole määritetty',true);return}S.inv=inv;S.view='inv';S.invTab='find';S.q='';render()}
+  else if(a==='savecfg'){if(!S.draft.search.length){document.getElementById('cerr').textContent='Valitse vähintään yksi Hae-sarake.';return}S.cfgFile.cfg=S.draft;await put('files',S.cfgFile);dirty();toast('Tallennettu');S.view='set';render()}
+  else if(a==='openinv'){const inv=await migrate(await get('invs',id));if(!inv)return;await ensureIdx();S.inv=inv;S.view='inv';S.invTab='find';S.q='';render()}
   else if(a==='invtab'){S.invTab=b.dataset.v;S.q='';render()}
-  else if(a==='count')openCount(b.dataset.no);
+  else if(a==='count')openCount(id);
   else if(a==='own')openOwn();
   else if(a==='mclose')closeDlg();
-  else if(a==='deladd'){const k=+b.dataset.k,no=b.dataset.no;if(delArm!==k){delArm=k;openCount(no);return}const it=S.inv.items[no];it.adds.splice(k,1);if(!it.adds.length)delete S.inv.items[no];delArm=-1;await saveInv();closeDlg();toast('Kirjaus poistettu');keepScroll()}
+  else if(a==='deladd'){const k=+b.dataset.k;if(delArm!==k){delArm=k;openCount(id);return}const it=S.inv.items[id];it.adds.splice(k,1);if(!it.adds.length)delete S.inv.items[id];delArm=-1;await saveInv();closeDlg();toast('Kirjaus poistettu');keepScroll()}
   else if(a==='closeinv'){if(!await ask('Päätetäänkö inventointi?','Päätä'))return;S.inv.status='closed';S.inv.closed=Date.now();await saveInv();S.view='invlist';toast('Päätetty');render()}
   else if(a==='reopen'){S.inv.status='open';S.inv.closed=null;await saveInv();render()}
   else if(a==='delinv'){if(!await askType(`Poistetaanko inventointi "${S.inv.name}" pysyvästi?`))return;await del('invs',S.inv.id);S.inv=null;S.view='invlist';render()}
-  else if(a==='send'){const inv=await get('invs',id);S.file=null;if(!inv||!await loadFile(inv.fileId)){toast('Inventoinnin Exceliä ei löydy',true);return}S.inv=inv;await exportPdf()}
-  else if(a==='backup'){const o={app:'excel-inventointi',v:2,at:Date.now(),files:await all('files'),data:await all('data'),invs:await all('invs'),meta:await all('meta')};saveOut(`varmuuskopio-${today().replace(/\./g,'-')}.json`,JSON.stringify(o))}
+  else if(a==='send'){const inv=await migrate(await get('invs',id));if(!inv)return;S.inv=inv;await exportPdf()}
+  else if(a==='backup'){const o={app:'excel-inventointi',v:3,at:Date.now(),files:await all('files'),data:await all('data'),invs:await all('invs')};saveOut(`varmuuskopio-${today().replace(/\./g,'-')}.json`,JSON.stringify(o))}
 });
 ov.addEventListener('click',e=>{if(e.target===ov&&!dlg.onclick)closeDlg()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&ov.classList.contains('on')&&!dlg.onclick)closeDlg()});
@@ -417,52 +443,50 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&ov.classList.contai
 document.addEventListener('input',e=>{
   if(e.target.id==='q'){S.q=e.target.value;results()}
   else if(e.target.id==='op'||e.target.id==='oq'){const p=num(document.getElementById('op').value),q=num(document.getElementById('oq').value);document.getElementById('ocalc').textContent=Number.isFinite(p)&&Number.isFinite(q)?`${qf(q)} × ${eur(p)} = ${eur(q*p)}`:''}
-  else if(e.target.id==='qty'){const c=document.getElementById('calc'),no=document.getElementById('cf').dataset.no,it=S.inv.items[no],x=it&&it.custom?null:S.byNo.get(+no),row=x?x.r:it.row,p=it&&it.custom?it.price:priceOf(row),q=num(e.target.value),t=it?tot(it):0;
-    if(Number.isFinite(q)&&Number.isFinite(p))c.textContent=`${qf(q)} × ${eur(p)} = ${eur(q*p)}`+(t?` · yhteensä ${qf(t+q)} kpl = ${eur((t+q)*p)}`:'');else if(Number.isFinite(q)&&t)c.textContent=`Yhteensä ${qf(t+q)} kpl`}
+  else if(e.target.id==='qty'){const c=document.getElementById('calc'),id=document.getElementById('cf').dataset.id,it=S.inv.items[id],v=viewOf(id),p=v&&okp(v.price)?v.price:NaN,q=num(e.target.value),t=it?tot(it):0;
+    if(Number.isFinite(q)&&Number.isFinite(p))c.textContent=`${qf(q)} × ${eur(p)} = ${eur(q*p)}`+(t?` · yhteensä ${qf(t+q)} kpl = ${eur((t+q)*p)}`:'');else if(Number.isFinite(q)&&t)c.textContent=`Yhteensä ${qf(t+q)} kpl`;else c.textContent=''}
 });
 document.addEventListener('change',async e=>{
   const t=e.target;
   if(t.id==='fin'&&t.files[0]){await addFile(t.files[0]);t.value=''}
   else if(t.id==='rin'&&t.files[0]){try{const o=JSON.parse(await t.files[0].text());if(o.app!=='excel-inventointi')throw 0;
       if(!await ask(`Palautetaanko varmuuskopio (${o.files.length} Exceliä, ${o.invs.length} inventointia)?`,'Palauta'))return;
-      for(const st of ['files','data','invs','meta'])for(const x of (o[st]||[]))await put(st,x);S.file=null;toast('Varmuuskopio palautettu');render()}catch(_){toast('Tiedosto ei ole tämän sovelluksen varmuuskopio',true)}t.value=''}
+      for(const st of ['files','data','invs'])for(const x of (o[st]||[]))await put(st,x);dirty();toast('Varmuuskopio palautettu');render()}catch(_){toast('Tiedosto ei ole tämän sovelluksen varmuuskopio',true)}t.value=''}
   else if(t.id==='sheet'){S.draft.sheet=t.value;guessAll();render()}
   else if(t.id==='hr'){S.draft.headerRow=Math.max(1,parseInt(t.value)||1);guessPrice();keepScroll()}
 });
 document.addEventListener('submit',async e=>{
   e.preventDefault();
-  if(e.target.id==='nf'){const aid=await getActive();if(!await loadFile(aid))return;const n=document.getElementById('nn').value.trim()||'Inventointi '+today();
-    const inv={id:uid(),fileId:aid,name:n,status:'open',created:Date.now(),updated:Date.now(),closed:null,items:{}};
+  if(e.target.id==='nf'){if(!await ensureIdx())return;const n=document.getElementById('nn').value.trim()||'Inventointi '+today();
+    const inv={id:uid(),name:n,status:'open',created:Date.now(),updated:Date.now(),closed:null,items:{}};
     try{await put('invs',inv)}catch(_){toast('Tallennus epäonnistui',true);return}S.inv=inv;S.view='inv';S.invTab='find';S.q='';await render();document.getElementById('q')?.focus()}
   else if(e.target.id==='of'){const nm=document.getElementById('on').value.trim(),pr=num(document.getElementById('op').value),q=num(document.getElementById('oq').value),er=document.getElementById('oerr');
     if(!nm){er.textContent='Kirjoita nimike.';return}if(!Number.isFinite(pr)){er.textContent='Kirjoita hinta (esim. 12,50).';return}if(!Number.isFinite(q)||q===0){er.textContent='Kirjoita määrä.';return}
-    const key='o'+uid();S.inv.items[key]={custom:true,name:nm,price:pr,row:[],adds:[{q,t:Date.now()}]};const ok=await saveInv();closeDlg();await render();if(ok)toast(`Oma tuote lisätty: ${nm}, ${qf(q)} kpl`)}
-  else if(e.target.id==='cf'){const no=e.target.dataset.no,q=num(document.getElementById('qty').value);
+    S.inv.items['o'+uid()]={custom:true,title:nm+' (oma tuote)',det:[],price:pr,priceLbl:'Hinta',adds:[{q,t:Date.now()}]};const ok=await saveInv();closeDlg();await render();if(ok)toast(`Lisätty: ${nm}, ${qf(q)} kpl`)}
+  else if(e.target.id==='cf'){const id=e.target.dataset.id,q=num(document.getElementById('qty').value);
     if(!Number.isFinite(q)||q===0){document.getElementById('calc').textContent='Kirjoita määrä';return}
-    const x=S.byNo.get(+no),items=S.inv.items;if(!items[no])items[no]={row:(x?x.r:[]).slice(),adds:[]};items[no].adds.push({q,t:Date.now()});
-    const ok=await saveInv(),t=tot(items[no]);closeDlg();S.q='';await render();document.getElementById('q')?.focus();
+    const items=S.inv.items;if(!items[id]){const x=S.byId.get(id);if(!x)return;items[id]={...snap(x),adds:[]}}items[id].adds.push({q,t:Date.now()});
+    const ok=await saveInv(),t=tot(items[id]);closeDlg();S.q='';await render();document.getElementById('q')?.focus();
     if(ok)toast(`${q>0?'+':''}${qf(q)} kpl → yhteensä ${qf(t)} kpl`)}
 });
 
 /* ---------- PDF ---------- */
 const pt=s=>String(s??'').replace(/[   ]/g,' ').replace(/−/g,'-');
 async function exportPdf(){
-  if(!window.jspdf){toast('PDF-kirjasto ei latautunut. Tarkista verkkoyhteys.',true);return}
-  const {jsPDF}=window.jspdf,i=S.inv,c=S.file.cfg,s=stats(i);
-  const cols=[...new Set(c.search.concat(c.show))].filter(k=>k!==c.price);
-  const doc=new jsPDF({orientation:cols.length>3?'l':'p',unit:'mm',format:'a4'});
+  if(!window.jspdf){toast('PDF-kirjasto ei latautunut.',true);return}
+  const {jsPDF}=window.jspdf,i=S.inv,s=stats(i);
+  const doc=new jsPDF({orientation:'p',unit:'mm',format:'a4'});
   doc.setFont('helvetica','bold');doc.setFontSize(16);doc.text(pt(i.name),14,16);
   doc.setFont('helvetica','normal');doc.setFontSize(10);
-  doc.text(pt(`Excel: ${S.file.name}`),14,23);
-  doc.text(pt(`Aloitettu ${dt(i.created)}  ·  ${i.status==='closed'?'Päätetty '+dt(i.closed):'Kesken'}  ·  Tulostettu ${dt(Date.now())}`),14,28);
-  const its=Object.entries(i.items).filter(([,v])=>v.adds.length).sort((a,b)=>(a[1].custom-b[1].custom)||(a[1].custom?0:a[0]-b[0]));
-  const body=its.map(([,v])=>{const q=tot(v),p=itemPrice(v);return [...cols.map((k,j)=>pt(v.custom?(j===0?itemName(v):''):cell(v.row[k]))),pt(qf(q)),pt(eur(p)),pt(eur(q*p))]});
-  const n=cols.length,right={halign:'right'};
-  doc.autoTable({startY:33,head:[[...cols.map(k=>pt(S.hdr[k])),'Määrä',pt(c.price!=null?S.hdr[c.price]:'Hinta'),'Arvo']],body,
-    foot:[[{content:pt(`Yhteensä ${s.rows} riviä`),colSpan:n},pt(qf(s.qty)),'',pt(eur(s.val))]],
+  doc.text(pt(`Aloitettu ${dt(i.created)}  ·  ${i.status==='closed'?'Päätetty '+dt(i.closed):'Kesken'}  ·  Tulostettu ${dt(Date.now())}`),14,23);
+  const its=Object.values(i.items).filter(v=>v.adds.length).sort((a,b)=>(!!a.custom-!!b.custom)||(a.file||'').localeCompare(b.file||'')||a.title.localeCompare(b.title,'fi'));
+  const body=its.map(v=>{const q=tot(v),p=okp(v.price)?v.price:NaN;return [pt(v.title),pt(v.det.map(d=>d[1]).filter(Boolean).join(' · ')),pt(qf(q)),pt(eur(p)),pt(eur(q*p))]});
+  const right={halign:'right'};
+  doc.autoTable({startY:28,head:[['Tuote','Tiedot','Määrä','Hinta','Arvo']],body,
+    foot:[[{content:pt(`Yhteensä ${s.rows} riviä`),colSpan:2},pt(qf(s.qty)),'',pt(eur(s.val))]],
     styles:{fontSize:9,cellPadding:2},headStyles:{fillColor:[29,78,216]},footStyles:{fillColor:[235,238,244],textColor:20,fontStyle:'bold'},
-    columnStyles:{[n]:right,[n+1]:right,[n+2]:right},showFoot:'lastPage',
-    didParseCell:d=>{if((d.section==='head'||d.section==='foot')&&d.column.index>=n)d.cell.styles.halign='right'},
+    columnStyles:{2:right,3:right,4:right},showFoot:'lastPage',
+    didParseCell:d=>{if((d.section==='head'||d.section==='foot')&&d.column.index>=2)d.cell.styles.halign='right'},
     didDrawPage:()=>{doc.setFontSize(8);doc.text(pt(`Sivu ${doc.getNumberOfPages()}`),doc.internal.pageSize.getWidth()-14,doc.internal.pageSize.getHeight()-8,{align:'right'})}});
   const name=(i.name.replace(/[^\p{L}\p{N} ._-]/gu,'').trim()||'inventointi')+'.pdf';
   await saveOut(name,doc.output('blob'),true);
@@ -473,8 +497,8 @@ const SAMPLE_CFG={sheet:'Hinnasto',headerRow:3,search:[0,1],show:[2,3,4],price:6
 async function seed(){
   const files=await all('files');
   const old=files.find(f=>f.name==='Esimerkki LVI-hinnasto.xlsx');
-  if(old){if(!old.cfg){old.cfg=SAMPLE_CFG;await put('files',old)}if(!await getActive())await setActive(old.id);return}
-  if(files.length){if(!await getActive()){const f=files.find(x=>x.cfg);if(f)await setActive(f.id)}return}
+  if(old){if(!old.cfg){old.cfg=SAMPLE_CFG;await put('files',old)}return}
+  if(files.length)return;
   let done=false;try{done=localStorage.getItem('eiv-seeded2')==='1'}catch(e){}if(done)return;
   const P=[['Palloventtiili','DN15 R1/2" sk/sk','kpl',14.9],['Palloventtiili','DN20 R3/4" sk/sk','kpl',19.4],['Palloventtiili','DN25 R1" sk/sk','kpl',31.2],
   ['Puristusliitin kulma','15 mm Cu','kpl',6.8],['Puristusliitin kulma','22 mm Cu','kpl',9.6],['Puristusliitin T','15 mm Cu','kpl',9.1],['Puristusliitin T','22 mm Cu','kpl',13.4],
@@ -492,7 +516,6 @@ async function seed(){
   P.forEach((p,i)=>{const lvi=String(1000000+((i*7919+4231)%8999999)).slice(0,7);rows.push([lvi,p[0],p[1],p[2],mfr[i%mfr.length],Math.round(p[3]*1.38*100)/100,p[3]])});
   const id=uid();await put('data',{id,sheets:{Hinnasto:rows}});
   await put('files',{id,name:'Esimerkki LVI-hinnasto.xlsx',added:Date.now(),sheetNames:['Hinnasto'],cfg:SAMPLE_CFG});
-  await setActive(id);
   try{localStorage.setItem('eiv-seeded2','1')}catch(e){}
 }
 
