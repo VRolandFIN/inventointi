@@ -61,6 +61,8 @@ input,select{min-height:50px;font-size:16px;border:1px solid #b9bfc9;padding:0 1
 .pill.open{background:var(--accSoft);color:var(--acc)}.pill.done{background:#e5f5ec;color:var(--ok)}.pill.need{background:var(--warnBg);color:var(--warn)}
 .note{padding:14px 16px;background:var(--warnBg);color:var(--warn);font-weight:500}
 .info{padding:14px 16px;background:var(--soft);color:var(--mut);font-size:14px}
+.inst{border:2px solid var(--acc);background:var(--accSoft);padding:16px;margin-bottom:16px}
+.inst h2{margin-bottom:6px}.inst p{margin:0 0 10px}.inst ol{margin:0;padding-left:22px}.inst li{margin:4px 0}
 .empty{padding:24px 16px;border:1px dashed #b9bfc9;text-align:center;color:var(--mut)}
 .empty b{display:block;color:var(--ink);margin-bottom:4px}
 </style>
@@ -229,12 +231,25 @@ async function render(){
 }
 
 async function vHome(){
-    return `<div class="home">
+    return `${installBox()}<div class="home">
   <button class="big p" data-act="go" data-v="search"><b>Haku</b><i>›</i></button>
   <button class="big" data-act="go" data-v="invlist"><b>Inventointi</b><i>›</i></button>
   <button class="big" data-act="go" data-v="set"><b>Asetukset</b><i>›</i></button>
   </div>
   ${idb?'':'<p class="note" style="margin-top:16px">Tallennus ei toimi. Avaa selaimessa.</p>'}`;
+}
+const isApp=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+let bip=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();bip=e;if(S.view==='home')render()});
+addEventListener('appinstalled',()=>{bip=null;if(S.view==='home')render()});
+function installBox(){
+  if(isApp())return '';
+  const ua=navigator.userAgent,ios=/iPhone|iPad|iPod/.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1),and=/Android/.test(ua);
+  let how;
+  if(bip)how='<button class="primary full" data-act="install">Asenna sovellus</button>';
+  else if(ios)how='<ol><li>Avaa tämä sivu <b>Safarissa</b></li><li>Paina <b>Jaa</b> <span aria-hidden="true">⬆︎</span></li><li>Valitse <b>Lisää Koti-valikkoon</b></li></ol>';
+  else if(and)how='<ol><li>Avaa tämä sivu <b>Chromessa</b></li><li>Paina <b>⋮</b> oikeasta yläkulmasta</li><li>Valitse <b>Asenna sovellus</b> tai <b>Lisää aloitusnäytölle</b></li></ol>';
+  else how='<ol><li>Avaa sivu <b>Chromessa</b> tai <b>Edgessä</b></li><li>Paina osoiterivin oikeassa reunassa olevaa <b>asenna</b>-kuvaketta</li></ol>';
+  return `<div class="inst"><h2>Asenna sovellus</h2><p>Asennettuna tiedot pysyvät tallessa ja sovellus toimii ilman nettiä.</p>${how}</div>`;
 }
 function needExcel(){return `<div class="empty"><b>Ei Exceliä</b><button class="primary full" style="margin-top:12px" data-act="go" data-v="set">Asetuksiin</button></div>`}
 
@@ -375,6 +390,7 @@ document.addEventListener('click',async e=>{
   const b=e.target.closest('[data-act]');if(!b)return;
   const a=b.dataset.act,id=b.dataset.id;
   if(a==='go'){S.view=b.dataset.v;S.q='';if(S.view==='invlist')S.inv=null;render()}
+  else if(a==='install'){if(bip){bip.prompt();bip.userChoice.finally(()=>{bip=null;render()})}}
   else if(a==='use'){await setActive(id);S.file=null;toast('Excel otettu käyttöön');render()}
   else if(a==='conf')openCfg(id);
   else if(a==='delfile'){const f=await get('files',id);const n=(await all('invs')).filter(i=>i.fileId===id);if(!f||!await ask(`Poistetaanko "${f.name}"${n.length?` ja sen ${n.length} inventointia`:''}?`,'Poista',true))return;for(const i of n)await del('invs',i.id);await del('data',id);await del('files',id);if(await getActive()===id)await del('meta','active');S.file=null;render()}
