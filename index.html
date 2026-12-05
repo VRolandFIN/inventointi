@@ -76,11 +76,11 @@ input,select{min-height:50px;font-size:16px;border:1px solid #b9bfc9;padding:0 1
 .cnt{font-size:14px;color:var(--mut);margin:0 0 10px}
 .card{display:block;width:100%;text-align:left;font-weight:400;padding:14px 16px;border:1px solid var(--line);border-left:4px solid var(--line);background:#fff;margin-bottom:8px}
 button.card:active{background:var(--soft)}
-.card.hit{border-left-color:var(--warn)}
+.card.hit{border-left-color:var(--ok);background:#eefaf2;border-color:#bfe6cf}
 .card .t{font-weight:700;font-size:17px;overflow-wrap:anywhere}
 .card dl,.dlg dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:6px 16px;margin:8px 0 0}
 .card dt,.dlg dt{font-size:12px;color:var(--mut)}.card dd,.dlg dd{margin:0;overflow-wrap:anywhere;font-weight:500}
-.tag{display:inline-block;margin-top:10px;font-size:13px;font-weight:700;color:var(--warn);background:var(--warnBg);padding:3px 8px}
+.tag{display:inline-block;margin-top:10px;font-size:13px;font-weight:700;color:#fff;background:var(--ok);padding:3px 8px}
 .qv{display:flex;justify-content:space-between;gap:12px;margin-top:10px;padding-top:8px;border-top:1px solid var(--line);font-weight:700;white-space:nowrap}
 .stats{display:grid;grid-template-columns:1fr 1fr 1.5fr;border:1px solid var(--line);margin-bottom:16px}
 .stats div{padding:12px 14px}.stats div+div{border-left:1px solid var(--line)}
@@ -339,10 +339,10 @@ function card(id,v,mode){
   const it=S.view==='inv'&&S.inv.items[id],t=it&&it.adds.length?tot(it):null;
   let extra='';
   if(mode==='done')extra=`<div class="qv"><span>${esc(qf(t))} kpl</span><span>${esc(eur(okp(v.price)?t*v.price:NaN))}</span></div>`;
-  else if(t!=null)extra=`<span class="tag">⚠ Inventoitu jo ${esc(qf(t))} kpl</span>`;
+  else if(t!=null)extra=`<span class="tag">✓ Inventoitu ${esc(qf(t))} kpl</span>`;
   const fn=!v.custom&&S.files.size>1&&v.file?`<p class="fn">${esc(v.file)}</p>`:'';
   const tag=mode==='plain'?'div':'button';
-  return `<${tag} class="card${t!=null&&mode!=='done'?' hit':''}" ${tag==='button'?`data-act="count" data-id="${esc(id)}"`:''}><div class="t">${esc(v.title)}</div><dl>${detHtml(v)}</dl>${fn}${extra}</${tag}>`;
+  return `<${tag} class="card${t!=null?' hit':''}" ${tag==='button'?`data-act="count" data-id="${esc(id)}"`:''}><div class="t">${esc(v.title)}</div><dl>${detHtml(v)}</dl>${fn}${extra}</${tag}>`;
 }
 
 function results(){
@@ -473,7 +473,7 @@ document.addEventListener('submit',async e=>{
   else if(e.target.id==='cf'){const id=e.target.dataset.id,q=num(document.getElementById('qty').value);
     if(!Number.isFinite(q)||q===0){document.getElementById('calc').textContent='Kirjoita määrä';return}
     const items=S.inv.items;if(!items[id]){const x=S.byId.get(id);if(!x)return;items[id]={...snap(x),adds:[]}}items[id].adds.push({q,t:Date.now()});
-    const ok=await saveInv(),t=tot(items[id]);closeDlg();S.q='';await render();document.getElementById('q')?.focus();
+    const ok=await saveInv(),t=tot(items[id]);closeDlg();const y=scrollY;await render();scrollTo(0,y);
     if(ok)toast(`${q>0?'+':''}${qf(q)} kpl → yhteensä ${qf(t)} kpl`)}
 });
 
